@@ -122,9 +122,14 @@ Return a copy of `result` whose `F_elem` satisfies both
     Σⱼ Fᵢⱼ = 1            (closure, every row)
     Aᵢ Fᵢⱼ = Aⱼ Fⱼᵢ        (reciprocity, with `result.A_elem`)
 
-to machine precision, by alternating a symmetrisation of `Aᵢ Fᵢⱼ` with a
+to within `tol`, by alternating a symmetrisation of `Aᵢ Fᵢⱼ` with a
 rescaling of each row — each step perturbs the other, so they are iterated
 (at most `iters` times, stopping once both residuals are below `tol`).
+
+The iteration can stall above `tol`: on `test/tall_cavity.re2` (ray
+shooting, 2000 rays) it stops at 200 iterations with a row-sum residual of
+about `1e-8`. The final residuals are printed when `verbose=true`; raise
+`iters` to continue.
 
 # Why a converged calculation still needs this
 

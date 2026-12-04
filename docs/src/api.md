@@ -16,6 +16,7 @@ RadiativeViewFactor.SurfaceElement
 RadiativeViewFactor.reverse_group_normals
 RadiativeViewFactor.restrict_to_radiating
 RadiativeViewFactor.split_groups_by_tag
+RadiativeViewFactor.find_periodic_candidates
 ```
 
 ## View factor computation
@@ -38,6 +39,8 @@ RadiativeViewFactor.enforce_closure
 
 ```@docs
 RadiativeViewFactor.write_nekrs_view_factors
+RadiativeViewFactor.write_nekrs_view_factors_streaming
+RadiativeViewFactor.estimate_streaming_cost
 ```
 
 ## Visualisation

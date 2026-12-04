@@ -4,6 +4,11 @@ Obstruction detection determines whether the line of sight between two
 quadrature (or sample) points is blocked by a third surface, setting
 H_ij = 0 in the view factor integral for blocked pairs.
 
+This page is mostly about quadrature and pair-area Monte Carlo, which only
+test visibility against the groups listed in `obstruction_groups`. With ray
+shooting, the default method, every radiating element already blocks every
+other one; see [Ray-shooting Monte Carlo is different](@ref) below.
+
 ## Enabling obstruction
 
 Pass the physical group tags of all surfaces that may block rays:
@@ -89,7 +94,8 @@ only adds *extra* non-radiating blocker geometry for this method. See
 
 ## Compatibility
 
-Obstruction detection works with all four integration methods, on CPU and GPU:
+Obstruction detection works with all three integration methods (and the
+Duffy transformation), on CPU and GPU:
 
 ```julia
 # Quadrature + obstruction
@@ -103,9 +109,9 @@ result = compute_view_factors(mesh; method=:montecarlo, n_samples=5000,
 result = compute_view_factors(mesh; method=:quadrature, nquad=6, use_duffy=true,
                                obstruction_groups=[3])
 
-# Ray-shooting: group 3 is an extra blocker on top of the radiating mesh
-result = compute_view_factors(mesh; method=:raytrace, n_rays=10000,
-                               obstruction_groups=[3])
+# Ray-shooting (the default): group 3 is an extra blocker on top of the
+# radiating mesh
+result = compute_view_factors(mesh; obstruction_groups=[3])
 
 # GPU + obstruction
 using CUDA

@@ -139,7 +139,10 @@ surface:
   faces (`E`, or blank) are skipped; periodic (`P`) faces are kept as their own
   group, so the enclosure closes (rows sum to 1), matching Nek5000/NekRS's own
   view-factor convention. If the file has no usable labels, the topological
-  boundary is taken as a single `"default"` group.
+  boundary is taken as a single `"default"` group. Both sides of a Nek
+  periodic boundary land in the one `P` group; to treat them as periodic in
+  ray shooting (`periodic_pairs`), each side must be its own group, e.g. via
+  [`split_groups_by_tag`](@ref) when the sides carry different Gmsh tags.
 - **Normals** are oriented into the fluid cavity (toward the owning hex's
   centroid). `reverse_normals=true` gives the opposite convention.
 - **Curved faces**: a Nek face is curved and `.re2` records the curvature as a
@@ -161,7 +164,10 @@ surface:
   also records its original Gmsh Physical Surface tag (`SurfaceElement.phys_tag`);
   call [`split_groups_by_tag`](@ref) once after loading to regroup at
   `(code, phys_tag)` granularity, e.g. to pass one particular surface as an
-  `obstruction_groups` entry.
+  `obstruction_groups` entry, or to name a pair of surfaces in
+  `periodic_pairs`. The split groups are named `"<code>#<phys_tag>"`, e.g.
+  `"MSH#3"`; [`find_periodic_candidates`](@ref) lists which of them could be
+  periodic pairs.
 - Word size (4- or 8-byte reals) and byte order are auto-detected. Only 3D
   files (`surface_dim=2`) are handled.
 

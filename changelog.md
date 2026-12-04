@@ -1,3 +1,88 @@
+# 0.2.0 — 2026-12-04
+
+## Breaking: ray shooting is the default method; `method` keyword
+
+`compute_view_factors(mesh)` now runs ray-shooting Monte Carlo
+(`n_rays=10000`) instead of Gauss–Legendre quadrature, and is quiet
+(`verbose=false`) by default.
+
+- New keyword `method = :raytrace` (default) | `:quadrature` | `:montecarlo`
+  replaces the two Bool switches. With no `method`, curve meshes
+  (`mesh_dim == 1`) and `self_vf=true` fall back to quadrature, since ray
+  shooting supports neither; an explicit `method=:raytrace` for them is an
+  error, as is an unknown method.
+- `raytrace=` and `monte_carlo=` still work, mapped to `method`
+  (`raytrace=false` alone means quadrature, as before), with a
+  `Base.depwarn` deprecation warning. Combining them with `method` is an
+  error.
+- **Migration:** calls that relied on the quadrature default need
+  `method=:quadrature`. Every call in the tests, benchmarks, docs and README
+  has been migrated, so their results are unchanged.
+- The `compute_view_factors` docstring is reorganised by method. The
+  internal `GPUAssembly.compute_view_factors_gpu` keeps its Bool switches.
+
+## Translational periodic boundaries (ray shooting)
+
+- `compute_view_factors(...; periodic_pairs=[("MSH#3", "MSH#4")])`: a ray
+  reaching one group of a pair moves by the pair's translation and continues
+  with the same direction (at most 10000 moves per ray). Periodic faces are
+  not sources or targets: their rows and columns of `F_elem` are zero. CPU
+  only.
+- The translation is computed from face centroids and checked: both groups
+  planar and parallel, equal face counts, face-for-face match. Errors name
+  the group or face that fails (`src/Periodic.jl`).
+- New exported `find_periodic_candidates(mesh)`: lists group pairs that match
+  under one translation. It assigns no roles, because matching geometry does
+  not make a pair periodic.
+- Verified on a unit-square duct of length 0.5 with periodic ends against
+  Hottel's crossed-strings values for the infinite duct: adjacent walls
+  0.29322 (exact 0.29289), opposite 0.41432 (exact 0.41421) at 40000 rays.
+
+## Streaming Nek writer for meshes too large for a dense matrix
+
+- New exported `write_nekrs_view_factors_streaming(path, mesh; ...)`: ray
+  shooting, reciprocity averaging, closure and the Nek file, with no N × N
+  matrix. Rows are traced into sparse lists, merged into the upper triangle
+  of `Aᵢ Fᵢⱼ`, closed there with the same iteration as `enforce_closure`, and
+  written j-ascending through a `.tmp` file. It errors if a non-periodic face
+  exchanges nothing.
+- For the same inputs it traces the same rays as the dense chain
+  (`compute_view_factors` → `enforce_closure` → `write_nekrs_view_factors`)
+  and writes the same file up to the last printed digit: on
+  `test/tall_cavity.re2`, identical row headers and columns, 1 of 1,078,134
+  values differing in the last digit. Output is byte-identical with 1 and 8
+  threads.
+- New exported `estimate_streaming_cost(mesh; ...)`: the pilot. Traces a
+  random sample of rows and extrapolates nonzeros, file sizes, visible counts,
+  trace time and memory, measuring the fraction of pairs hit from both sides
+  by tracing some of each sampled row's columns. Within 0.1 % (nonzeros) and
+  0.3 % (Nek file size) of a full run on `test/tall_cavity.re2`.
+- Production run on an 80,064-face curved NekRS mesh (64,320 diffuse faces,
+  periodic caps), 10000 rays, 8 threads: 8.5 min, 2.07 GB peak RSS, 1.84 GiB
+  file. The dense path would need about 51 GB for `F_elem`.
+- `raytrace_element_sparse!` (internal): the per-row tally in O(`n_rays`)
+  memory. `raytrace_element` and it share one ray loop, so they draw the same
+  random numbers; the refactored `raytrace_element` gives output identical to
+  0.1.0.
+
+## `enforce_closure`
+
+- Rows that are entirely zero after symmetrisation (elements that exchange
+  nothing, such as periodic faces) are left at zero instead of becoming NaN.
+- Finding, not changed: the alternating iteration can stall above `tol`. On
+  `test/tall_cavity.re2` (2000 rays) it stops at 200 iterations with row-sum
+  residual 1.2e-8 and reciprocity residual 2.2e-8; on the 80,064-face mesh it
+  converged below 1e-12 in 110 iterations. The docstring no longer claims
+  machine precision.
+
+## Docs
+
+Rewritten for the new default: README, Home, Getting Started (periodic
+boundaries, streaming export), Integration Methods (reordered, method
+selection), Performance Guide (memory and the pilot), Theory (periodic
+translation, closure on a sparse matrix), GPU, Obstruction, Mesh
+Requirements, API Reference.
+
 # 2026-09-19
 
 ## Duffy transformation on GPU (`use_duffy=true`, and the Monte Carlo near-pair patch)

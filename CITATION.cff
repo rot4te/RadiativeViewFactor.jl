@@ -19,10 +19,12 @@ abstract: >-
   Nastran, and MED), XML VTK (.vtu) via an optional ReadVTK.jl extension, and
   Nek5000/NekRS .re2 files. Integration is by Gauss-Legendre quadrature,
   Monte Carlo pair-area sampling, Sauter-Schwab-type Duffy transformation of
-  singular element pairs, or ray-shooting Monte Carlo, all with
-  BVH-accelerated obstruction. Runs multi-threaded on the CPU and on NVIDIA
-  CUDA and Apple Metal GPUs via KernelAbstractions.jl, and can export view
-  factors for NekRS radiation cases.
+  singular element pairs, or ray-shooting Monte Carlo (the default, with
+  translational periodic boundaries), all with BVH-accelerated obstruction.
+  Runs multi-threaded on the CPU and on NVIDIA CUDA and Apple Metal GPUs via
+  KernelAbstractions.jl, and can export view factors for NekRS radiation
+  cases, including through a sparse streaming writer for meshes too large
+  for a dense view-factor matrix.
 keywords:
   - julia
   - radiation
@@ -36,8 +38,8 @@ keywords:
   - GPU
   - heat transfer
 license: MIT
-version: "0.1.0"
-date-released: "2026-09-19"
+version: "0.2.0"
+date-released: "2026-12-04"
 references:
   - type: book
     title: "Thermal Radiation Heat Transfer"
