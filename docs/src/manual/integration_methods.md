@@ -7,7 +7,7 @@ geometric configurations they handle well.
 ## Gauss–Legendre quadrature (default)
 
 ```julia
-result = compute_view_factors(mesh; nquad=4)
+result = compute_view_factors(mesh; method=:quadrature, nquad=4)
 ```
 
 The double surface integral is evaluated at a tensor product of `nquad` ×
@@ -27,7 +27,7 @@ elements share a vertex or edge. In these cases use the Duffy transformation.
 ## Duffy transformation
 
 ```julia
-result = compute_view_factors(mesh; nquad=6, use_duffy=true)
+result = compute_view_factors(mesh; method=:quadrature, nquad=6, use_duffy=true)
 ```
 
 For same-order quad element pairs (Quad4–Quad4 or Quad8–Quad8) sharing a
@@ -54,9 +54,9 @@ singularity) — see [Theory](@ref) for the exact construction.
   touching pairs (see [Duffy transformation on GPU](@ref))
 - Quad4–Quad4 and Quad8–Quad8 pairs only; triangle, curve, and mixed
   Quad4/Quad8 pairs always use standard quadrature
-- Has no effect with `monte_carlo=true` (the pair-area Monte Carlo path always
+- Has no effect with `method=:montecarlo` (the pair-area Monte Carlo path always
   applies this same Duffy patch to near/touching pairs regardless of
-  `use_duffy`) or with `raytrace=true` (which never evaluates `1/r²`)
+  `use_duffy`) or with `method=:raytrace` (which never evaluates `1/r²`)
 - Not applicable for `surface_dim=1`: there is no 2-D Duffy transformation,
   and none is needed for correctness — at a shared endpoint the 2-D kernel
   stays bounded (the two cosines vanish as the points approach the corner), so
@@ -81,7 +81,7 @@ elongated elements (and see [`enforce_closure`](@ref)).
 ## Monte Carlo (pair-area sampling)
 
 ```julia
-result = compute_view_factors(mesh; monte_carlo=true, n_samples=50000)
+result = compute_view_factors(mesh; method=:montecarlo, n_samples=50000)
 ```
 
 Each element pair is estimated from `n_samples` stratified sample pairs. Samples
@@ -96,7 +96,7 @@ touch, plain quadrature for pairs that are merely close (and for triangles and
 mixed families, which have no Duffy formula). On the CPU those pairs are skipped
 in the sampling loop; on a GPU the bulk kernel samples them and a second device
 kernel then overwrites them. `use_duffy` has no separate effect when
-`monte_carlo=true`, since this patch is unconditional.
+`method=:montecarlo`, since this patch is unconditional.
 
 For efficiency, one independent stratified sample set is drawn **once per
 element** and reused across that element's pairings (the diagonal self-pair,
@@ -129,7 +129,7 @@ faster on both CPU and GPU because it does not re-check obstruction per pair.
 
 ```julia
 using Random
-result = compute_view_factors(mesh; monte_carlo=true, n_samples=50000,
+result = compute_view_factors(mesh; method=:montecarlo, n_samples=50000,
                                rng=MersenneTwister(42))
 ```
 
@@ -142,12 +142,12 @@ generated on the host at each call, so GPU runs are not reproducible. See
 **Constraints:**
 - `n_samples` applies **per element pair**, not to the whole geometry
 - `use_duffy` has no separate effect (the near-pair patch is unconditional)
-- Incompatible with `raytrace=true`
+- Incompatible with `method=:raytrace`
 
 ## Monte Carlo (ray-shooting)
 
 ```julia
-result = compute_view_factors(mesh; raytrace=true, n_rays=10000)
+result = compute_view_factors(mesh; method=:raytrace, n_rays=10000)
 ```
 
 A different Monte Carlo method from pair-area sampling above, not a faster
@@ -176,7 +176,7 @@ pair):
 
 ```julia
 using CUDA   # or Metal
-result = compute_view_factors(mesh; raytrace=true, n_rays=10000,
+result = compute_view_factors(mesh; method=:raytrace, n_rays=10000,
                                backend=CUDABackend())
 ```
 
@@ -184,7 +184,7 @@ result = compute_view_factors(mesh; raytrace=true, n_rays=10000,
 - 3D surface meshes only (`mesh.mesh_dim == 2`); not available for curve
   meshes
 - Incompatible with `self_vf=true` (a ray is never tested against its own
-  origin element) and with `monte_carlo=true` — pick one estimator
+  origin element) and with `method=:montecarlo` — pick one estimator
 - `n_rays` counts rays **per element**, not per element pair, so it is not
   directly comparable to `n_samples`; tune per case
 

@@ -140,7 +140,7 @@
         soups = RadiativeViewFactor.MeshIO._build_group_obs_soups(coords, elems, group_elems, 2)
         mesh  = MeshData(coords, elems, group_tags, group_elems, soups, 2)
 
-        r = compute_view_factors(mesh; nquad=4, monte_carlo=false, use_duffy=false,
+        r = compute_view_factors(mesh; method=:quadrature, nquad=4, use_duffy=false,
                                   obstruction_groups=[1], verbose=false)
         F = r.F_elem
         inner_idx, outer_idx = group_elems[1], group_elems[2]

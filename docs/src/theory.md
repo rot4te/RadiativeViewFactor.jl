@@ -145,7 +145,7 @@ the deterministic Duffy/quadrature value.
 
 ## Ray-shooting Monte Carlo estimator
 
-A second, unrelated Monte Carlo estimator (`raytrace=true`) rewrites the
+A second, unrelated Monte Carlo estimator (`method=:raytrace`) rewrites the
 double-area integral as a single-area integral over the (occlusion-limited)
 solid angle ``\Omega_j`` that surface ``j`` subtends from each point
 ``x \in A_i``:

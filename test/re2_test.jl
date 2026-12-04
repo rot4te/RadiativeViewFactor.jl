@@ -85,7 +85,7 @@ end
         # Physics check: the two faces perpendicular to z are directly-opposed
         # unit squares a distance 1 apart → F ≈ 0.19982 (Hottel/Modest, no
         # shared edge). Reciprocity is exact regardless of nquad/use_duffy.
-        r  = compute_view_factors(m; nquad=6, verbose=false)
+        r  = compute_view_factors(m; method=:quadrature, nquad=6, verbose=false)
         @test check_reciprocity(r)
         zc = [sum(m.coords[3, e.nodes]) / 4 for e in m.surface_elems]
         i0 = findfirst(z -> isapprox(z, 0.0; atol=1e-9), zc)
@@ -101,11 +101,11 @@ end
         # within a fraction of a percent of the true rowsum=1.0, and the
         # adjacent-pair value must match Modest's closed-form perpendicular
         # common-edge-rectangles result F≈0.20004.
-        r_plain = compute_view_factors(m; nquad=6, verbose=false)
+        r_plain = compute_view_factors(m; method=:quadrature, nquad=6, verbose=false)
         rs_plain = vec(sum(r_plain.F_elem, dims=2))
         @test all(x -> x > 1.2, rs_plain)   # the known-bad baseline, guards regressions
 
-        r_duffy = compute_view_factors(m; nquad=10, use_duffy=true, verbose=false)
+        r_duffy = compute_view_factors(m; method=:quadrature, nquad=10, use_duffy=true, verbose=false)
         @test check_reciprocity(r_duffy)
         rs_duffy = vec(sum(r_duffy.F_elem, dims=2))
         @test all(x -> isapprox(x, 1.0; atol=1e-3), rs_duffy)
@@ -189,7 +189,7 @@ end
             # closure (row sums close to 1) since every face has several
             # edge-adjacent neighbors in this structured mesh — without it,
             # rowsum errors exceed 100% (see DuffyKernel.jl).
-            r  = compute_view_factors(m; nquad=6, use_duffy=true, verbose=false)
+            r  = compute_view_factors(m; method=:quadrature, nquad=6, use_duffy=true, verbose=false)
             rs = vec(sum(r.F_elem, dims=2))
             @test check_reciprocity(r)
             @test isapprox(sum(rs) / length(rs), 1.0; atol=0.02)

@@ -2,7 +2,7 @@
 # ---------------------------------------------------------------------------
 # Benchmark the stratified Monte Carlo assembly path.
 #
-# Measures full `compute_view_factors(monte_carlo=true)` wall-clock time and
+# Measures full `compute_view_factors(method=:montecarlo)` wall-clock time and
 # allocations on two facing unit plates, sweeping `n_samples`, and reports the
 # estimated view factor against the analytic value (≈ 0.19982) so the accuracy
 # of the sample-reuse optimization stays visible alongside the timing.
@@ -33,7 +33,7 @@ ti(r) = findfirst(==("top"),    r.group_names)
 @printf("%-11s %12s %14s %12s %12s\n",
         "n_samples", "time (s)", "alloc (MiB)", "F_bot→top", "rel.err")
 for ns in (1_000, 2_000, 5_000, 20_000)
-    run() = compute_view_factors(mesh; monte_carlo=true, n_samples=ns,
+    run() = compute_view_factors(mesh; method=:montecarlo, n_samples=ns,
                                  rng=MersenneTwister(1), verbose=false)
     t, a = best_time(run)
     r    = run()

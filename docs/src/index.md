@@ -79,7 +79,7 @@ Pkg.add("ReadVTK")
 using RadiativeViewFactor
 
 mesh   = load_mesh("geometry.msh")
-result = compute_view_factors(mesh; nquad=4)
+result = compute_view_factors(mesh; method=:quadrature, nquad=4)
 
 i = findfirst(==("emitter"),  result.group_names)
 j = findfirst(==("receiver"), result.group_names)

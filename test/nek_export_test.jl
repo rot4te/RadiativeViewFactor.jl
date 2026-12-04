@@ -8,7 +8,7 @@
     f = _write_re2(tempname()*".re2", allcodes)
     m = load_re2(f; verbose=false)
     rm(f)
-    r = compute_view_factors(m; nquad=10, use_duffy=true, verbose=false)
+    r = compute_view_factors(m; method=:quadrature, nquad=10, use_duffy=true, verbose=false)
 
     out = tempname()
     n = write_nekrs_view_factors(out, r, m; verbose=false)

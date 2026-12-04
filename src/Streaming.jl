@@ -476,7 +476,7 @@ write them to `path` in the format of
 without ever forming an N × N matrix. Use it when the dense chain
 
 ```julia
-r = compute_view_factors(mesh; raytrace=true, n_rays, rng, ...)
+r = compute_view_factors(mesh; method=:raytrace, n_rays, rng, ...)
 write_nekrs_view_factors(path, enforce_closure(r, mesh), mesh; tol)
 ```
 

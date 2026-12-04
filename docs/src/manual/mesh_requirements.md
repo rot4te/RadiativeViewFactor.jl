@@ -125,7 +125,7 @@ of 2nd-order elements along with the corners, so the geometry stays intact.
 A wrongly-oriented body is not always obvious from the result: the pair-area
 kernels (quadrature, `monte_carlo`) can still give roughly the right *aggregated*
 view factor while `check_reciprocity` and the row sums quietly do not, and
-`raytrace=true` fails outright. See the [`reverse_group_normals`](@ref)
+`method=:raytrace` fails outright. See the [`reverse_group_normals`](@ref)
 docstring for the reasoning.
 
 ## `.re2` meshes

@@ -1,14 +1,14 @@
 # test/raytrace_test.jl
 #
 # Ray-shooting Monte Carlo kernel (RayTraceKernel.jl / `compute_view_factors(
-# ...; raytrace=true)`). See RayTraceKernel.jl's module docstring for the
+# ...; method=:raytrace)`). See RayTraceKernel.jl's module docstring for the
 # method and changelog.md for the validation history, including a real
 # front/back-face bug found while prototyping this (§ below reproduces the
 # regression case that caught it) and a case where the *quadrature* result
 # turned out to be the less accurate one (a sharp, under-resolved obstruction
 # shadow boundary) -- included here as a documented, not just narrated, check.
 
-@testset "Ray-shooting Monte Carlo (raytrace=true)" begin
+@testset "Ray-shooting Monte Carlo (method=:raytrace)" begin
 
     @testset "two facing unit squares: unbiased against the analytic value" begin
         # Same fixture as the "MC pair estimator is unbiased" regression test
@@ -20,7 +20,7 @@
         mesh   = MeshData(coords, elems, Dict(1=>"bottom",2=>"top"),
                           Dict(1=>[1],2=>[2]), Dict{Int,Array{Float64,3}}(), 2)
 
-        r = compute_view_factors(mesh; raytrace=true, n_rays=200_000,
+        r = compute_view_factors(mesh; method=:raytrace, n_rays=200_000,
                                   rng=Xoshiro(1), verbose=false)
         @test isapprox(r.F_group[1,2], 0.19982; rtol=5e-3)
         # Reciprocity is exact by construction, not merely approximate.
@@ -46,7 +46,7 @@
         cube_mesh = MeshData(cube_coords, cube_elems, Dict(1=>"cube"), Dict(1=>collect(1:6)),
                              Dict{Int,Array{Float64,3}}(), 2)
 
-        r = compute_view_factors(cube_mesh; raytrace=true, n_rays=50_000,
+        r = compute_view_factors(cube_mesh; method=:raytrace, n_rays=50_000,
                                   rng=Xoshiro(2), verbose=false)
         rs = vec(sum(r.F_elem, dims=2))
         # In a closed convex enclosure no ray can ever escape or hit a
@@ -58,7 +58,7 @@
         # This is expected and documented, not a closure bug.
         @test all(x -> isapprox(x, 1.0; atol=0.01), rs)
 
-        r_quad = compute_view_factors(cube_mesh; nquad=8, use_duffy=true, verbose=false)
+        r_quad = compute_view_factors(cube_mesh; method=:quadrature, nquad=8, use_duffy=true, verbose=false)
         @test isapprox(r.F_elem[1,2], r_quad.F_elem[1,2]; atol=0.01)   # adjacent faces, analytic 0.20004
         @test isapprox(r.F_elem[1,4], r_quad.F_elem[1,4]; atol=0.01)   # opposite faces, analytic 0.19982
     end
@@ -78,7 +78,7 @@
         mesh3   = MeshData(coords3, elems3, Dict(1=>"bottom",2=>"top",3=>"blocker"),
                            Dict(1=>[1],2=>[2],3=>[3]), Dict{Int,Array{Float64,3}}(), 2)
 
-        r = compute_view_factors(mesh3; raytrace=true, n_rays=50_000,
+        r = compute_view_factors(mesh3; method=:raytrace, n_rays=50_000,
                                   rng=Xoshiro(3), verbose=false)
         @test isapprox(r.F_elem[1,2], 0.0; atol=1e-9)   # fully blocked
 
@@ -120,8 +120,8 @@
             MeshData(coords, elems, Dict(1=>"bottom",2=>"top",3=>"blocker"), group_elems, soups, 2)
         end
         m = three_body_mesh(; blocker_half=0.25, n=6)
-        r_ref = compute_view_factors(m; nquad=6, obstruction_groups=[3], use_duffy=true, verbose=false)
-        r_rt  = compute_view_factors(m; raytrace=true, n_rays=20_000, rng=Xoshiro(4), verbose=false)
+        r_ref = compute_view_factors(m; method=:quadrature, nquad=6, obstruction_groups=[3], use_duffy=true, verbose=false)
+        r_rt  = compute_view_factors(m; method=:raytrace, n_rays=20_000, rng=Xoshiro(4), verbose=false)
         @test isapprox(r_rt.F_group[1,2], r_ref.F_group[1,2]; rtol=0.05)
 
         # The blocker itself is never listed in `obstruction_groups` for the
@@ -138,7 +138,7 @@
         mesh   = MeshData(coords, elems, Dict(1=>"bottom",2=>"top"),
                           Dict(1=>[1],2=>[2]), Dict{Int,Array{Float64,3}}(), 2)
         @test_throws ErrorException compute_view_factors(mesh; raytrace=true, monte_carlo=true, verbose=false)
-        @test_throws ErrorException compute_view_factors(mesh; raytrace=true, self_vf=true, verbose=false)
+        @test_throws ErrorException compute_view_factors(mesh; method=:raytrace, self_vf=true, verbose=false)
     end
 
     @testset "sparse tally matches dense raytrace_element (T2)" begin

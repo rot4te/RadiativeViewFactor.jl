@@ -23,7 +23,7 @@ CUDA and Apple Metal GPUs via KernelAbstractions.jl.
 using RadiativeViewFactor
 
 mesh   = load_mesh("geometry.msh")   # surface_dim=2 is the default
-result = compute_view_factors(mesh; nquad=4)
+result = compute_view_factors(mesh; method=:quadrature, nquad=4)
 
 # F_group[i,j] = view factor from group_names[i] to group_names[j]
 println(result.group_names)
@@ -43,17 +43,17 @@ check_closure(result)       # prints row-sum range
 ```julia
 # Automatically detects shared vertices and edges between Quad8 elements
 # and applies the Sauter–Schwab regularization only where needed.
-result = compute_view_factors(mesh; nquad=6, use_duffy=true)
+result = compute_view_factors(mesh; method=:quadrature, nquad=6, use_duffy=true)
 ```
 
 ### Monte Carlo
 
 ```julia
-result = compute_view_factors(mesh; monte_carlo=true, n_samples=50000)
+result = compute_view_factors(mesh; method=:montecarlo, n_samples=50000)
 
 # Reproducible result with a fixed seed
 using Random
-result = compute_view_factors(mesh; monte_carlo=true, n_samples=50000,
+result = compute_view_factors(mesh; method=:montecarlo, n_samples=50000,
                                rng=MersenneTwister(42))
 ```
 
@@ -61,14 +61,14 @@ result = compute_view_factors(mesh; monte_carlo=true, n_samples=50000,
 
 ```julia
 # compute on CPU kernel
-result = compute_view_factors(mesh; raytrace=true, n_rays=10000)               
+result = compute_view_factors(mesh; method=:raytrace, n_rays=10000)               
 
 # compute using your choice of random seed
 using Random
-result = compute_view_factors(mesh; raytrace=true, n_rays=10000, rng=Xoshiro(42))
+result = compute_view_factors(mesh; method=:raytrace, n_rays=10000, rng=Xoshiro(42))
 
 # compute on Nvidia or Apple GPU architecture
 using CUDA   # or Metal
-result = compute_view_factors(mesh; raytrace=true, n_rays=10000,
+result = compute_view_factors(mesh; method=:raytrace, n_rays=10000,
                             backend=CUDABackend() #= backend=MetalBackend() =#)
 ```

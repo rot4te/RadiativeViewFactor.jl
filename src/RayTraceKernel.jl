@@ -74,7 +74,7 @@
 # No singular pairs, no Duffy patch
 # -----------------------------------
 # The pair-area kernel's 1/r² kernel has *unbounded* variance for touching
-# or nearly-touching element pairs, which is why `monte_carlo=true` always
+# or nearly-touching element pairs, which is why `method=:montecarlo` always
 # patches those with the deterministic Duffy transform. Ray-shooting has no
 # such singularity: it never evaluates 1/r² at all, so every element pair —
 # adjacent or not — has ordinary bounded (binomial) variance. `use_duffy`

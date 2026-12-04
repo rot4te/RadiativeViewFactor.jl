@@ -1,7 +1,7 @@
 # test/periodic_test.jl
 #
 # Translational periodic boundaries for the ray-shooting kernel
-# (Periodic.jl, `compute_view_factors(...; raytrace=true,
+# (Periodic.jl, `compute_view_factors(...; method=:raytrace,
 # periodic_pairs=...)`).
 
 # Square duct [0,1]² × [0,L]: four diffuse walls ("x0", "x1", "y0", "y1")
@@ -99,7 +99,7 @@ end
         # adjacent (1 + 1 - √2)/2, opposite √2 - 1. L = 0.5 is shorter than
         # the cross-section, so most rays cross the caps, many several times.
         mesh = _duct_mesh(L = 0.5, n = 4)
-        r = compute_view_factors(mesh; raytrace = true, n_rays = 40_000,
+        r = compute_view_factors(mesh; method = :raytrace, n_rays = 40_000,
                                   rng = Xoshiro(11), verbose = false,
                                   periodic_pairs = [("z0", "zL")])
         Fg  = r.F_group
@@ -139,7 +139,7 @@ end
         # one from x0's top row to x1's bottom row (both are one row apart
         # across the cap). Without periodic caps these differ.
         mesh = _duct_mesh(L = 0.5, n = 4)
-        r = compute_view_factors(mesh; raytrace = true, n_rays = 40_000,
+        r = compute_view_factors(mesh; method = :raytrace, n_rays = 40_000,
                                   rng = Xoshiro(12), verbose = false,
                                   periodic_pairs = [("z0", "zL")])
         x0 = mesh.group_elems[1]; x1 = mesh.group_elems[2]
@@ -155,9 +155,10 @@ end
     @testset "argument validation" begin
         mesh = _duct_mesh()
         @test_throws ErrorException compute_view_factors(mesh;
+            method=:quadrature,
             periodic_pairs = [("z0", "zL")], verbose = false)
         @test_throws ErrorException compute_view_factors(mesh;
-            raytrace = true, n_rays = 10,
+            method = :raytrace, n_rays = 10,
             periodic_pairs = [("z0", "x0")], verbose = false)
     end
 end

@@ -43,7 +43,7 @@ using KernelAbstractions: CPU
     mesh = plates[fam]
     r_gpu = gpu(mesh)
     @test isapprox(r_gpu.F_group[1, 2], F_ANALYTIC; atol=2e-3)
-    r_cpu = compute_view_factors(mesh; nquad=6, verbose=false)
+    r_cpu = compute_view_factors(mesh; method=:quadrature, nquad=6, verbose=false)
     @test isapprox(r_gpu.F_elem, r_cpu.F_elem; atol=1e-8)
     @test isapprox(r_gpu.A_elem, r_cpu.A_elem; rtol=1e-12)
   end
@@ -59,7 +59,7 @@ using KernelAbstractions: CPU
     mesh = assemble_mesh(coords, vcat(q4.surface_elems[1:1], top),
                          Dict(1 => "bottom", 2 => "top"))
     r_gpu = gpu(mesh)
-    r_cpu = compute_view_factors(mesh; nquad=6, verbose=false)
+    r_cpu = compute_view_factors(mesh; method=:quadrature, nquad=6, verbose=false)
     @test isapprox(r_gpu.F_elem, r_cpu.F_elem; atol=1e-8)
     @test isapprox(r_gpu.F_group[1, 2], F_ANALYTIC; atol=2e-3)
   end
@@ -82,7 +82,7 @@ using KernelAbstractions: CPU
     # so both the "hit" and the "exhaust leaf / miss link" traversal paths run.
     part = facing_plates_with_blocker(half_width=0.25)
     r_gpu = gpu(part; obstruction_groups=[3])
-    r_cpu = compute_view_factors(part; nquad=6, obstruction_groups=[3], verbose=false)
+    r_cpu = compute_view_factors(part; method=:quadrature, nquad=6, obstruction_groups=[3], verbose=false)
     @test 0.0 < r_gpu.F_elem[1, 2] < open_r.F_elem[1, 2]
     @test isapprox(r_gpu.F_elem, r_cpu.F_elem; atol=1e-6)
 

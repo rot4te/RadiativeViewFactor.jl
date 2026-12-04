@@ -9,8 +9,8 @@ The suite covers 22 of the catalog's 162 Section C entries at 115 parameter poin
 | Kernel | Settings | Points | Within 1% | Median error |
 | ------ | -------- | -----: | --------: | -----------: |
 | Quadrature | `nquad=6` | 115 | 109 (95%) | 0.00503% |
-| Pair-area Monte Carlo | `monte_carlo=true`, `n_samples=5000` | 115 | 110 (96%) | 0.00796% |
-| Ray-shooting Monte Carlo | `raytrace=true`, `n_rays=10000`, 3D only | 72 | 59 (82%) | 0.176% |
+| Pair-area Monte Carlo | `method=:montecarlo`, `n_samples=5000` | 115 | 110 (96%) | 0.00796% |
+| Ray-shooting Monte Carlo | `method=:raytrace`, `n_rays=10000`, 3D only | 72 | 59 (82%) | 0.176% |
 
 | Case | Geometry | Points | Quad median | Quad worst | MC median | MC worst | Ray median | Ray worst |
 | ---- | -------- | -----: | ----------: | ---------: | --------: | -------: | ---------: | --------: |

@@ -9,7 +9,7 @@ and area elements (deterministic path) — or its stratified Monte Carlo samples
 element pair, instead of being rebuilt inside the pair loop.
 
 Concretely, `compute_view_factors` builds one `ElementQuad` (or `ElementSamples`
-for `monte_carlo=true`) per element up front, then feeds the cached data into
+for `method=:montecarlo`) per element up front, then feeds the cached data into
 the pair integrator. This removes the O(N²) reconstruction of shape functions
 and quadrature rules that a naive pairwise evaluation would incur, and for
 `nquad > 5` it also avoids re-running the Golub–Welsch eigensolve per pair (the
@@ -43,7 +43,7 @@ A convergence study is the most reliable guide:
 ```julia
 using Printf
 for n in [2, 4, 6, 8, 12]
-    result = compute_view_factors(mesh; nquad=n, verbose=false)
+    result = compute_view_factors(mesh; method=:quadrature, nquad=n, verbose=false)
     i = findfirst(==("emitter"),  result.group_names)
     j = findfirst(==("receiver"), result.group_names)
     @printf("nquad=%2d  F12=%.7f\n", n, result.F_group[i,j])
@@ -73,9 +73,9 @@ loop; on a GPU a second kernel overwrites them afterwards. Raising `factor` does
 itself make those pairs more accurate — `nquad` is the more effective lever
 for closure error on meshes with large or elongated elements.
 
-## Ray-shooting Monte Carlo (`raytrace=true`)
+## Ray-shooting Monte Carlo (`method=:raytrace`)
 
-For large or obstructed 3D meshes, `raytrace=true` is usually the fastest
+For large or obstructed 3D meshes, `method=:raytrace` is usually the fastest
 option: on a 72-point subset of the Howell catalog benchmark it was 2.9×
 faster than quadrature and 26.4× faster than pair-area Monte Carlo at
 `n_samples=5000` (see `benchmarks/howell/RESULTS.md`). It scales as
@@ -114,7 +114,7 @@ neither changes the answer:
   convex bodies (tube bundles, pebble beds) most pairs face away from each other,
   so this is a large saving; the assembled matrix is bitwise identical with it on
   or off. On CPU, `verbose=true` reports how many pairs were skipped. It does
-  not apply to `raytrace=true`.
+  not apply to `method=:raytrace`.
 - **`radiating_groups=[...]`** restricts the radiating set while every group
   still obstructs, turning an `O(N_total²)` problem into `O(N_radiating²)`. If
   you only need the view factors between a few surfaces in a mesh full of
@@ -147,7 +147,7 @@ rather than several. If memory is a concern, restrict the radiating set with
 `F_elem`:
 
 ```julia
-result   = compute_view_factors(mesh; nquad=4)
+result   = compute_view_factors(mesh; method=:quadrature, nquad=4)
 F_groups = result.F_group   # keep this
 result   = nothing           # allow F_elem to be garbage collected
 GC.gc()

@@ -39,7 +39,7 @@ and format-specific behaviour.
 ## Computing view factors
 
 ```julia
-result = compute_view_factors(mesh; nquad=4)
+result = compute_view_factors(mesh; method=:quadrature, nquad=4)
 ```
 
 This returns a [`ViewFactorResult`](@ref) containing view factors at both the
@@ -49,13 +49,13 @@ The integration method is chosen by keyword — see [Integration Methods](@ref):
 
 ```julia
 # Duffy near singularities
-compute_view_factors(mesh; nquad=6, use_duffy=true)
+compute_view_factors(mesh; method=:quadrature, nquad=6, use_duffy=true)
 # pair-area Monte Carlo
-compute_view_factors(mesh; monte_carlo=true, n_samples=5000)
+compute_view_factors(mesh; method=:montecarlo, n_samples=5000)
 # ray-shooting Monte Carlo
-compute_view_factors(mesh; raytrace=true, n_rays=10000)
+compute_view_factors(mesh; method=:raytrace, n_rays=10000)
 # with a blocking surface
-compute_view_factors(mesh; nquad=4, obstruction_groups=[3])
+compute_view_factors(mesh; method=:quadrature, nquad=4, obstruction_groups=[3])
 ```
 
 ## Reading the result
@@ -110,7 +110,7 @@ obstructs:
 
 ```julia
 all_tags = collect(keys(mesh.group_tags))
-result = compute_view_factors(mesh; nquad=4,
+result = compute_view_factors(mesh; method=:quadrature, nquad=4,
                               radiating_groups   = [wall_tag, pin_tag],
                               obstruction_groups = all_tags)
 ```
@@ -127,7 +127,7 @@ for the Nek-VF surface-to-surface radiation module:
 
 ```julia
 mesh   = load_mesh("case.re2")
-result = compute_view_factors(mesh; nquad=6, use_duffy=true)
+result = compute_view_factors(mesh; method=:quadrature, nquad=6, use_duffy=true)
 result = enforce_closure(result, mesh)   # the enclosure is closed
 write_nekrs_view_factors("case.vf", result, mesh)
 ```

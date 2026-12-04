@@ -33,7 +33,7 @@ end
 function _check_stream_matches_dense(mesh, n_rays, seed; kw...)
     d  = mktempdir()
     fd = joinpath(d, "dense.dat"); fs = joinpath(d, "stream.dat")
-    r  = compute_view_factors(mesh; raytrace = true, n_rays = n_rays,
+    r  = compute_view_factors(mesh; method = :raytrace, n_rays = n_rays,
                               rng = Xoshiro(seed), verbose = false, kw...)
     write_nekrs_view_factors(fd, enforce_closure(r, mesh; verbose = false),
                              mesh; verbose = false)
@@ -60,7 +60,7 @@ end
         est = estimate_streaming_cost(m; n_rays = n_rays,
                                       n_sample_rows = 400,
                                       rng = Xoshiro(5), verbose = false)
-        r = compute_view_factors(m; raytrace = true, n_rays = n_rays,
+        r = compute_view_factors(m; method = :raytrace, n_rays = n_rays,
                                  rng = Xoshiro(6), verbose = false)
         F = r.F_elem; N = size(F, 1)
         upper = count(F[i, j] > 0 for i in 1:N for j in i+1:N)
