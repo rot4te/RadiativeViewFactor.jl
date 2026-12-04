@@ -19,6 +19,7 @@ include("Periodic.jl")       # translational periodic boundaries
 include("RayTraceKernel.jl") # CPU Monte Carlo integrator (ray-shooting)
 include("Results.jl")       # ViewFactorResult, _aggregate — no upstream deps
 include("NekExport.jl")     # write_nekrs_view_factors — depends on MeshIO + Results
+include("Streaming.jl")      # sparse streaming ray shooting (pilot so far)
 include("GPUBVH.jl")
 include("GPUKernels.jl")
 include("GPUMCKernels.jl")       # GPU Monte Carlo kernel (pair-area sampling)
@@ -32,6 +33,7 @@ using .MeshIO:    load_mesh, load_re2, load_vtu, MeshData
 using .MeshIO:    SurfaceElement
 using .MeshIO:    split_groups_by_tag, restrict_to_radiating, reverse_group_normals
 using .Periodic:  find_periodic_candidates
+using .Streaming: estimate_streaming_cost
 using .Geometry:  quad8_physical_point, quad8_normal_and_area_element,
                   quad4_shape, quad4_physical_point, quad4_normal_and_area_element,
                   line2_shape, line2_physical_point, line2_normal_and_length_element,
@@ -59,6 +61,7 @@ export load_mesh,
        restrict_to_radiating,
        reverse_group_normals,
        find_periodic_candidates,
+       estimate_streaming_cost,
        ViewFactorResult,
        quad8_physical_point,
        quad8_normal_and_area_element,

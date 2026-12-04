@@ -70,6 +70,10 @@ include("raytrace_test.jl")
 include("periodic_test.jl")
 
 # ---------------------------------------------------------------------------
+
+include("streaming_test.jl")
+
+# ---------------------------------------------------------------------------
 # Coverage-gap tests: shared fixtures first, then the files that use them
 # (assembly_paths_test.jl needs re2_test.jl's `_write_re2`, hence the order).
 
