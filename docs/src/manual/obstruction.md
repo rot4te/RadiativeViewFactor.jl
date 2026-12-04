@@ -4,12 +4,17 @@ Obstruction detection determines whether the line of sight between two
 quadrature (or sample) points is blocked by a third surface, setting
 H_ij = 0 in the view factor integral for blocked pairs.
 
+This page is mostly about quadrature and pair-area Monte Carlo, which only
+test visibility against the groups listed in `obstruction_groups`. With ray
+shooting, the default method, every radiating element already blocks every
+other one; see [Ray-shooting Monte Carlo is different](@ref) below.
+
 ## Enabling obstruction
 
 Pass the physical group tags of all surfaces that may block rays:
 
 ```julia
-result = compute_view_factors(mesh; nquad=4, obstruction_groups=[3, 4])
+result = compute_view_factors(mesh; method=:quadrature, nquad=4, obstruction_groups=[3, 4])
 ```
 
 The source and destination groups are **automatically excluded** from the
@@ -19,7 +24,7 @@ in `obstruction_groups` without worrying about self-blocking:
 
 ```julia
 all_tags = collect(keys(mesh.group_tags))
-result   = compute_view_factors(mesh; nquad=4, obstruction_groups=all_tags)
+result   = compute_view_factors(mesh; method=:quadrature, nquad=4, obstruction_groups=all_tags)
 ```
 
 Obstruction geometry is built from element **corner nodes only** — 2 triangles
@@ -36,7 +41,7 @@ obstructs:
 
 ```julia
 all_tags = collect(keys(mesh.group_tags))
-result = compute_view_factors(mesh; nquad=4,
+result = compute_view_factors(mesh; method=:quadrature, nquad=4,
                               radiating_groups   = [wall_tag, pin_tag],
                               obstruction_groups = all_tags)
 ```
@@ -76,12 +81,12 @@ belonging to the emitter or receiver group without host-side pre-filtering.
 bounds on each element's points and normals and skips any pair whose kernel is
 provably zero at every point pair — in O(1), rather than discovering that one
 point pair (and one BVH ray cast) at a time. Results are unchanged. Set
-`facing_cull=false` to disable it. It does not apply to `raytrace=true`, which
+`facing_cull=false` to disable it. It does not apply to `method=:raytrace`, which
 has no pair loop.
 
 ## Ray-shooting Monte Carlo is different
 
-`raytrace=true` builds one scene BVH from every radiating element plus
+`method=:raytrace` builds one scene BVH from every radiating element plus
 `obstruction_groups`, so **radiating elements obstruct each other
 automatically** without being listed in `obstruction_groups` — that argument
 only adds *extra* non-radiating blocker geometry for this method. See
@@ -89,27 +94,28 @@ only adds *extra* non-radiating blocker geometry for this method. See
 
 ## Compatibility
 
-Obstruction detection works with all four integration methods, on CPU and GPU:
+Obstruction detection works with all three integration methods (and the
+Duffy transformation), on CPU and GPU:
 
 ```julia
 # Quadrature + obstruction
-result = compute_view_factors(mesh; nquad=4, obstruction_groups=[3])
+result = compute_view_factors(mesh; method=:quadrature, nquad=4, obstruction_groups=[3])
 
 # Monte Carlo + obstruction
-result = compute_view_factors(mesh; monte_carlo=true, n_samples=5000,
+result = compute_view_factors(mesh; method=:montecarlo, n_samples=5000,
                                obstruction_groups=[3])
 
 # Duffy + obstruction
-result = compute_view_factors(mesh; nquad=6, use_duffy=true,
+result = compute_view_factors(mesh; method=:quadrature, nquad=6, use_duffy=true,
                                obstruction_groups=[3])
 
-# Ray-shooting: group 3 is an extra blocker on top of the radiating mesh
-result = compute_view_factors(mesh; raytrace=true, n_rays=10000,
-                               obstruction_groups=[3])
+# Ray-shooting (the default): group 3 is an extra blocker on top of the
+# radiating mesh
+result = compute_view_factors(mesh; obstruction_groups=[3])
 
 # GPU + obstruction
 using CUDA
-result = compute_view_factors(mesh; nquad=4, backend=CUDABackend(),
+result = compute_view_factors(mesh; method=:quadrature, nquad=4, backend=CUDABackend(),
                                obstruction_groups=[3])
 ```
 
@@ -124,6 +130,6 @@ triangles and high `nquad`, the BVH cost can dominate the integration cost.
 Pair-area Monte Carlo does **not** win here, despite the intuition that it
 should: both it and quadrature ray-cast once per kernel-positive point pair, and
 Monte Carlo simply evaluates more point pairs (`n_samples` versus `nquad⁴`). For
-large obstructed 3D meshes, prefer `raytrace=true`, and use `radiating_groups`
+large obstructed 3D meshes, prefer `method=:raytrace`, and use `radiating_groups`
 and `facing_cull` to avoid work on pairs nobody asked for. See
 [Integration Methods](@ref) and [Performance Guide](@ref).

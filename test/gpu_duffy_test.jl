@@ -80,7 +80,7 @@ end
   @testset "quadrature path: use_duffy reproduces the CPU Duffy values" for
       (name, cube) in (("Quad4", unit_cube_quad4()), ("Quad8", to_second_order(unit_cube_quad4()))),
       nq in (4, 10)
-    r_cpu   = compute_view_factors(cube; nquad=nq, use_duffy=true, verbose=false)
+    r_cpu   = compute_view_factors(cube; method=:quadrature, nquad=nq, use_duffy=true, verbose=false)
     r_gpu   = gpu(cube, nq; use_duffy=true)
     r_plain = gpu(cube, nq)
     @test isapprox(r_gpu.F_elem, r_cpu.F_elem; atol=1e-12)
@@ -98,7 +98,7 @@ end
       second_order && (m = to_second_order(m))
       @test D.singularity_type(m.surface_elems[1], m.surface_elems[2])[1] === D.COMMON_EDGE
       r_gpu = gpu(m, 8; use_duffy=true)
-      r_cpu = compute_view_factors(m; nquad=8, use_duffy=true, verbose=false)
+      r_cpu = compute_view_factors(m; method=:quadrature, nquad=8, use_duffy=true, verbose=false)
       @test isapprox(r_gpu.F_elem, r_cpu.F_elem; atol=1e-12)
       push!(F, r_gpu.F_elem[1, 2])
     end
@@ -113,7 +113,7 @@ end
     @test D.singularity_type(m4.surface_elems[1], m4.surface_elems[2])[1] === D.COMMON_VERTEX
     for m in (m4, m8)
       r_gpu = gpu(m, 8; use_duffy=true)
-      r_cpu = compute_view_factors(m; nquad=8, use_duffy=true, verbose=false)
+      r_cpu = compute_view_factors(m; method=:quadrature, nquad=8, use_duffy=true, verbose=false)
       @test r_gpu.F_elem[1, 2] > 0
       @test isapprox(r_gpu.F_elem, r_cpu.F_elem; atol=1e-12)
     end
@@ -130,7 +130,7 @@ end
     @test open_r.F_elem[1, 2] > 0.19
     bm = edge_pair_mesh(baffle=true)
     r_gpu = gpu(bm, 6; use_duffy=true, obstruction_groups=[3])
-    r_cpu = compute_view_factors(bm; nquad=6, use_duffy=true, obstruction_groups=[3], verbose=false)
+    r_cpu = compute_view_factors(bm; method=:quadrature, nquad=6, use_duffy=true, obstruction_groups=[3], verbose=false)
     @test isapprox(r_cpu.F_elem[1, 2], 0.0; atol=1e-9)         # baffle cuts every chord
     @test isapprox(r_gpu.F_elem[1, 2], 0.0; atol=1e-9)
     @test isapprox(r_gpu.F_elem[2, 1], 0.0; atol=1e-9)
@@ -141,7 +141,7 @@ end
     vb = assemble_mesh(vcoords, vcat(vm.surface_elems, [vbaffle]),
                        Dict(1 => "floor", 2 => "wall", 3 => "baffle"))
     rv_gpu = gpu(vb, 6; use_duffy=true, obstruction_groups=[3])
-    rv_cpu = compute_view_factors(vb; nquad=6, use_duffy=true, obstruction_groups=[3], verbose=false)
+    rv_cpu = compute_view_factors(vb; method=:quadrature, nquad=6, use_duffy=true, obstruction_groups=[3], verbose=false)
     @test isapprox(rv_gpu.F_elem, rv_cpu.F_elem; atol=1e-7)
   end
 
@@ -150,7 +150,7 @@ end
     # of each other: the patch overwrites every entry, so the Monte Carlo result
     # is exactly the deterministic CPU Duffy result whatever the samples were.
     cube = unit_cube_quad4()
-    r_cpu = compute_view_factors(cube; nquad=8, use_duffy=true, verbose=false)
+    r_cpu = compute_view_factors(cube; method=:quadrature, nquad=8, use_duffy=true, verbose=false)
     Random.seed!(3)
     r_gpu, out = capture_stdout() do
       GPUAssembly.compute_view_factors_gpu(cube, 8, CPU(), Float64, Array;
@@ -166,7 +166,7 @@ end
               to_second_order(to_tri3(facing_plates_quad4())))
       Random.seed!(4)
       rg = gpu(m, 6; monte_carlo=true, n_samples=50)
-      rc = compute_view_factors(m; nquad=6, verbose=false)
+      rc = compute_view_factors(m; method=:quadrature, nquad=6, verbose=false)
       @test isapprox(rg.F_elem, rc.F_elem; atol=1e-8)
     end
 
@@ -236,16 +236,16 @@ end
 
   @testset "the hook carries use_duffy, and a GPU backend no longer warns about it" begin
     Asm = RadiativeViewFactor.Assembly
-    dummy = compute_view_factors(facing_plates_quad4(); verbose=false)
+    dummy = compute_view_factors(facing_plates_quad4(); method=:quadrature, verbose=false)
     seen = Ref{Any}(nothing)
     stub = (m, nquad, backend, FloatT, ArrayT; kw...) -> (seen[] = kw; dummy)
     original = Asm._GPU_HOOK_REF[]
     try
       Asm.register_gpu_hook!(stub)
-      @test_logs compute_view_factors(facing_plates_quad4(); backend=DuffyStubBackend(),
+      @test_logs compute_view_factors(facing_plates_quad4(); method=:quadrature, backend=DuffyStubBackend(),
                                        use_duffy=true, verbose=false)
       @test seen[][:use_duffy] === true
-      compute_view_factors(facing_plates_quad4(); backend=DuffyStubBackend(), verbose=false)
+      compute_view_factors(facing_plates_quad4(); method=:quadrature, backend=DuffyStubBackend(), verbose=false)
       @test seen[][:use_duffy] === false
     finally
       Asm.register_gpu_hook!(original)

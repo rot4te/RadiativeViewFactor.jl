@@ -116,8 +116,7 @@ function singularity_type(elem_i::SurfaceElement,
     n = length(shared_i)
     n == 0 && return NONE,          shared_i, shared_j
     n == 1 && return COMMON_VERTEX, shared_i, shared_j
-    n >= 2 && return COMMON_EDGE,   shared_i[1:2], shared_j[1:2]
-    return NONE, Int[], Int[]
+    return COMMON_EDGE, shared_i[1:2], shared_j[1:2]      # n >= 2
 end
 
 # ---------------------------------------------------------------------------

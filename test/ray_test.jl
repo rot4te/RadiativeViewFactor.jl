@@ -78,7 +78,7 @@ end
       Dict(1=>"a", 2=>"b"), Dict(1=>[1], 2=>[2]),
       Dict(3=>soup), 2)
   r = compute_view_factors(mesh; obstruction_groups=[3],
-                           monte_carlo=true, n_samples=2000,
+                           method=:montecarlo, n_samples=2000,
                            rng=MersenneTwister(1), verbose=false)
   @test r.F_group[1, 2] == 0.0
 end

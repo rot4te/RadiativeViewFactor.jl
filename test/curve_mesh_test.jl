@@ -130,16 +130,16 @@
       @test all(x -> isapprox(x, 1.0; atol=tol), vec(sum(r.F_group, dims=2)))
       @test check_reciprocity(r)
     end
-    check(compute_view_factors(m; nquad=6, verbose=false);              tol=5e-3)
+    check(compute_view_factors(m; method=:quadrature, nquad=6, verbose=false);              tol=5e-3)
     # Duffy is a 3-D construct: for curve meshes it must fall back to plain quadrature
-    r_q = compute_view_factors(m; nquad=6, verbose=false)
-    r_d = compute_view_factors(m; nquad=6, use_duffy=true, verbose=false)
+    r_q = compute_view_factors(m; method=:quadrature, nquad=6, verbose=false)
+    r_d = compute_view_factors(m; method=:quadrature, nquad=6, use_duffy=true, verbose=false)
     @test r_d.F_elem == r_q.F_elem
     # Monte Carlo (2-D kernel) with the near-pair Duffy patch skipped for curves
-    check(compute_view_factors(m; monte_carlo=true, n_samples=4000, rng=Xoshiro(3),
+    check(compute_view_factors(m; method=:montecarlo, n_samples=4000, rng=Xoshiro(3),
                                 verbose=false);                         tol=0.03)
     # ... and the facing cull must not change the answer, only the work done
-    r_nc = compute_view_factors(m; nquad=6, facing_cull=false, verbose=false)
+    r_nc = compute_view_factors(m; method=:quadrature, nquad=6, facing_cull=false, verbose=false)
     @test isapprox(r_nc.F_elem, r_q.F_elem; atol=1e-12)
   end
 
@@ -154,13 +154,14 @@
     idx(r, t) = findfirst(==(t), r.group_tags)
 
     m0, t0 = load(:none)
-    open_r = compute_view_factors(m0; nquad=8, verbose=false)
+    open_r = compute_view_factors(m0; method=:quadrature, nquad=8, verbose=false)
     @test isapprox(open_r.F_group[idx(open_r, t0["bottom"]), idx(open_r, t0["top"])],
                    F_OPPOSITE; atol=2e-3)
 
     for kind in (:full, :partial), mc in (false, true)
       m, t = load(kind)
-      kw = mc ? (monte_carlo=true, n_samples=3000, rng=Xoshiro(9)) : (nquad=8,)
+      kw = mc ? (method=:montecarlo, n_samples=3000, rng=Xoshiro(9)) :
+                (method=:quadrature, nquad=8)
       r = compute_view_factors(m; kw..., radiating_groups=[t["bottom"], t["top"]],
                                 obstruction_groups=[t["blocker"]], verbose=false)
       F = r.F_group[idx(r, t["bottom"]), idx(r, t["top"])]
@@ -182,7 +183,7 @@
     write_square_msh(f, surface_group=true)
     m = load_mesh(f; surface_dim=1, verbose=false)
     rm(f)
-    @test_throws ErrorException compute_view_factors(m; raytrace=true, verbose=false)
-    @test_throws ErrorException compute_view_factors(m; backend=NotCPU(), verbose=false)
+    @test_throws ErrorException compute_view_factors(m; method=:raytrace, verbose=false)
+    @test_throws ErrorException compute_view_factors(m; method=:quadrature, backend=NotCPU(), verbose=false)
   end
 end

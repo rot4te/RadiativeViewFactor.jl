@@ -13,7 +13,8 @@ alone or mixed in one mesh.
 using CUDA
 using RadiativeViewFactor
 
-result = compute_view_factors(mesh; nquad=4, backend=CUDABackend())
+result = compute_view_factors(mesh; backend=CUDABackend())   # ray shooting
+result = compute_view_factors(mesh; method=:quadrature, nquad=4, backend=CUDABackend())
 ```
 
 CUDA runs in **Float64** throughout. All features except `self_vf` and
@@ -25,7 +26,8 @@ CUDA runs in **Float64** throughout. All features except `self_vf` and
 using Metal
 using RadiativeViewFactor
 
-result = compute_view_factors(mesh; nquad=4, backend=MetalBackend())
+result = compute_view_factors(mesh; backend=MetalBackend())   # ray shooting
+result = compute_view_factors(mesh; method=:quadrature, nquad=4, backend=MetalBackend())
 ```
 
 Metal runs in **Float32** internally; results are promoted to Float64 before
@@ -48,7 +50,7 @@ generator. The `rng` keyword is ignored on GPU backends, and the global seed is
 drawn at random on each call, so GPU Monte Carlo runs are not reproducible.
 
 ```julia
-result = compute_view_factors(mesh; monte_carlo=true, n_samples=5000,
+result = compute_view_factors(mesh; method=:montecarlo, n_samples=5000,
                                backend=CUDABackend())
 ```
 
@@ -66,20 +68,21 @@ have this issue.
 
 ## Monte Carlo (ray-shooting) on GPU
 
-Ray-shooting Monte Carlo (`raytrace=true`) has its own GPU kernel, one thread
-per *element* rather than per element pair — each thread shoots `n_rays`
-cosine-weighted rays from its element into a scene BVH covering the whole
-radiating mesh, so obstruction among radiating elements is automatic:
+Ray-shooting Monte Carlo (`method=:raytrace`, the default) has its own GPU
+kernel, one thread per *element* rather than per element pair — each thread
+shoots `n_rays` cosine-weighted rays from its element into a scene BVH
+covering the whole radiating mesh, so obstruction among radiating elements is
+automatic:
 
 ```julia
-result = compute_view_factors(mesh; raytrace=true, n_rays=10000,
+result = compute_view_factors(mesh; method=:raytrace, n_rays=10000,
                                backend=CUDABackend())
 ```
 
 The scene BVH is built on the CPU and uploaded once; element areas come from a
 quadrature kernel (`nquad`), and the reciprocity averaging and aggregation run on
-the CPU afterwards. It is incompatible with `self_vf=true` and with
-`monte_carlo=true`, and is 3D-surface-mesh only. See [Integration Methods](@ref)
+the CPU afterwards. It is incompatible with `self_vf=true`, does not support
+`periodic_pairs`, and is 3D-surface-mesh only. See [Integration Methods](@ref)
 for the method itself and its known faceting-bias limitation on coarsely meshed
 curved bodies.
 
@@ -91,7 +94,7 @@ launch. The GPU kernel uses stackless BVH traversal (no per-thread stack
 memory) for reduced register pressure.
 
 ```julia
-result = compute_view_factors(mesh; nquad=4, backend=CUDABackend(),
+result = compute_view_factors(mesh; method=:quadrature, nquad=4, backend=CUDABackend(),
                                obstruction_groups=[3, 4])
 ```
 
@@ -109,7 +112,7 @@ Quad8–Quad8, the same pairs the CPU treats specially) with the Duffy
 transformation, one thread per pair, and overwrites their entries:
 
 ```julia
-result = compute_view_factors(mesh; nquad=6, use_duffy=true,
+result = compute_view_factors(mesh; method=:quadrature, nquad=6, use_duffy=true,
                                backend=CUDABackend())
 ```
 
@@ -127,7 +130,11 @@ else on that backend.
 
 - `surface_dim=1` (curve meshes) is not supported on GPU; use `CPU()`
 - `self_vf=true` is CPU-only and is silently ignored on GPU backends; with
-  `raytrace=true` it is an error on any backend
+  `method=:raytrace` it is an error on any backend, and with no `method` given
+  it selects quadrature
+- `periodic_pairs` is CPU-only; on a GPU backend it is an error
+- [`write_nekrs_view_factors_streaming`](@ref) and
+  [`estimate_streaming_cost`](@ref) run on the CPU only
 - `rng` is ignored on GPU backends
 
 ## Performance crossover

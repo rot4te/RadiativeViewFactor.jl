@@ -85,7 +85,7 @@ for r2 in (0.75, 1.0, 2.0)              # C-135: concentric spheres, outer→inn
   # (their point-pair cosine test doesn't care which of a pair's two
   # normals is inward, as long as the sign works out over the full double
   # integral) enough that the *aggregated* F values stay correct even under
-  # the old blanket flip — but `raytrace=true` cannot: a ray sampled from
+  # the old blanket flip — but `method=:raytrace` cannot: a ray sampled from
   # the cosine-weighted hemisphere around an inward-pointing normal is
   # aimed into that body's own volume and is geometrically guaranteed to
   # exit back through the *same* body rather than ever reaching the other

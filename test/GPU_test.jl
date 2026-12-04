@@ -121,7 +121,7 @@ end
     mesh   = MeshData(coords, elems, Dict(1=>"bottom",2=>"top"),
                       Dict(1=>[1],2=>[2]), Dict{Int,Array{Float64,3}}(), 2)
     @test_throws ErrorException compute_view_factors(mesh; raytrace=true, monte_carlo=true, verbose=false)
-    @test_throws ErrorException compute_view_factors(mesh; raytrace=true, self_vf=true, verbose=false)
+    @test_throws ErrorException compute_view_factors(mesh; method=:raytrace, self_vf=true, verbose=false)
   end
 
   @testset "type stability of GPU traversal/sampling helpers" begin

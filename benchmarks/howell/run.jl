@@ -67,7 +67,7 @@ mc_seed_counter = Ref(0)   # distinct, deterministic seed per case → reproduci
 
 # Builds and loads the mesh once, then evaluates it with both kernels so the
 # comparison isolates the kernel, not the discretization. `use_duffy` is a
-# no-op under monte_carlo=true (near/touching pairs are always Duffy-patched
+# no-op under method=:montecarlo (near/touching pairs are always Duffy-patched
 # in that path — see compute_view_factors' docstring), so it's safe to let it
 # flow through `kwargs` unchanged for both calls.
 function run_case(c::Case; nquad=6, reverse_normals=false, reverse_groups=Int[],
@@ -94,13 +94,13 @@ function run_case(c::Case; nquad=6, reverse_normals=false, reverse_groups=Int[],
          count(e -> e.group in rad_set, mesh.surface_elems)
 
   t_quad = @elapsed vf_quad =
-    compute_view_factors(mesh; nquad=nquad, obstruction_groups=obs,
+    compute_view_factors(mesh; method=:quadrature, nquad=nquad, obstruction_groups=obs,
                          radiating_groups=radiating, verbose=false, kwargs...)
   mc_seed_counter[] += 1
   t_mc = @elapsed vf_mc =
     compute_view_factors(mesh; nquad=nquad, obstruction_groups=obs,
                          radiating_groups=radiating, verbose=false,
-                         monte_carlo=true, n_samples=MC_SAMPLES,
+                         method=:montecarlo, n_samples=MC_SAMPLES,
                          rng=Xoshiro(mc_seed_counter[]), kwargs...)
 
   for (kernel, vf, secs) in ((:quad, vf_quad, t_quad), (:mc, vf_mc, t_mc))

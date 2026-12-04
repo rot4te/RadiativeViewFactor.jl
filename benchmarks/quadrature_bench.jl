@@ -34,8 +34,8 @@ for lc in (0.16, 0.12, 0.09, 0.07)
     make_two_plates_msh(f; lc=lc, order=1)
     mesh = load_mesh(f; verbose=false)
     N = length(mesh.surface_elems)
-    t, a = best_time(() -> compute_view_factors(mesh; nquad=NQUAD, verbose=false))
-    r    = compute_view_factors(mesh; nquad=NQUAD, verbose=false)
+    t, a = best_time(() -> compute_view_factors(mesh; method=:quadrature, nquad=NQUAD, verbose=false))
+    r    = compute_view_factors(mesh; method=:quadrature, nquad=NQUAD, verbose=false)
     F    = r.F_group[bi(r), ti(r)]
     @printf("%-8.2f %10d %12.4f %14.1f %12.6f %12.2e\n",
             lc, N, t, a/2^20, F, abs(F - ANALYTIC)/ANALYTIC)

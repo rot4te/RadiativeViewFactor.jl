@@ -12,7 +12,7 @@ generates formatted citations automatically from the `CITATION.cff` file.
   author  = {Coxe, Alexander M.},
   title   = {{RadiativeViewFactor.jl}},
   url     = {https://github.com/rot4te/RadiativeViewFactor.jl},
-  version = {0.1.0},
+  version = {0.2.0},
   year    = {2026}
 }
 ```
@@ -24,7 +24,7 @@ following works. Please also consider citing the relevant references when
 using specific features:
 
 **Duffy transformation** (`use_duffy=true`, and the automatic near-pair patch
-under `monte_carlo=true`): the implementation is a "biggest-coordinate"
+under `method=:montecarlo`): the implementation is a "biggest-coordinate"
 generalization of Duffy's original transform, not the Sauter–Schwab region
 formulas — the latter is included below as related background reading.
 

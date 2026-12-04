@@ -145,7 +145,7 @@ the deterministic Duffy/quadrature value.
 
 ## Ray-shooting Monte Carlo estimator
 
-A second, unrelated Monte Carlo estimator (`raytrace=true`) rewrites the
+A second, unrelated Monte Carlo estimator (`method=:raytrace`) rewrites the
 double-area integral as a single-area integral over the (occlusion-limited)
 solid angle ``\Omega_j`` that surface ``j`` subtends from each point
 ``x \in A_i``:
@@ -177,9 +177,23 @@ estimates (one from each element's own rays); `Assembly.jl` averages them
 before dividing back out to ``F``, which enforces reciprocity by
 construction rather than as an emergent property of enough samples. Element
 areas ``A_i`` come from quadrature, and no self view factor is estimated (a ray
-is never tested against its own origin element). See
-`src/RayTraceKernel.jl`'s module docstring for the full derivation and a
-front/back-face subtlety found while implementing it.
+is never tested against its own origin element), except through a periodic
+image (below). See `src/RayTraceKernel.jl`'s module docstring for the full
+derivation and a front/back-face subtlety found while implementing it.
+
+### Translational periodic boundaries
+
+If the geometry repeats with period ``\mathbf{t}`` across a pair of planar
+boundaries ``P_a`` and ``P_b = P_a + \mathbf{t}``, a straight ray in the
+infinite repeated geometry is, folded back into one period, a ray that on
+reaching ``x \in P_a`` continues from ``x + \mathbf{t} \in P_b`` (and from
+``x - \mathbf{t}`` on reaching ``P_b``) with the same direction. The estimator
+above is unchanged, with "first hit" read along this folded path: the hit
+indicator's expectation is the view factor in the repeated geometry, with
+every element standing for all of its periodic images. Periodic faces are
+neither sources nor targets, so their rows and columns are zero; the folded
+path can return to its own source element's image, which contributes to
+``F_{i \to i}``.
 
 ## Closure enforcement
 
@@ -204,4 +218,32 @@ F_{ij} \leftarrow \frac{M_{ij}/A_i}{\sum_k M_{ik}/A_i}
 both residuals fall below `tol` (or `iters` is reached). With exact row sums an
 isothermal enclosure gives ``q = 0`` identically, so only genuine temperature
 differences drive a flux. On an open enclosure, where rows legitimately sum to
-less than 1, it would invent radiation and must not be used.
+less than 1, it would invent radiation and must not be used. Rows that are
+entirely zero after symmetrisation (elements that exchange nothing, such as
+periodic faces) are left at zero.
+
+The alternation is not guaranteed to reach `tol` within `iters`: on
+`test/tall_cavity.re2` (ray shooting, 2000 rays) it stops at 200 iterations with
+row-sum residual ``1.2 \times 10^{-8}``, while on an 80,064-face NekRS mesh
+(10000 rays) it reached ``10^{-12}`` in 110 iterations. Check the residuals it
+prints.
+
+### Closure on a sparse matrix
+
+[`write_nekrs_view_factors_streaming`](@ref) runs the same iteration without
+forming ``F``. Let ``S`` be the symmetric matrix ``A_i F_{ij}`` after
+symmetrisation and ``r_i = \sum_j S_{ij} / A_i``. The row-scaled matrix is
+``F_{ij} = S_{ij} / (A_i r_i)``, so the next symmetrisation of ``A_i F_{ij}``
+gives
+
+```math
+S_{ij} \leftarrow \tfrac{1}{2}\, S_{ij} \left(\frac{1}{r_i} + \frac{1}{r_j}\right).
+```
+
+Each iteration therefore needs only the upper triangle of ``S`` and the two
+length-``N`` vectors ``A`` and ``r``; the residuals map to
+``\max_i |r_i - 1|`` and ``\max_{i<j} |S_{ij} (1/r_i - 1/r_j)| /
+\max_{ij} S_{ij}/r_i``. In exact arithmetic this is the dense iteration step
+for step; in floating point the summation order differs, and on
+`test/tall_cavity.re2` the two agree to the last printed digit (`%.8e`) of the
+Nek file in all but 1 of 1,078,134 entries.

@@ -21,14 +21,14 @@
         # Baseline: plain quadrature does NOT close a cube (every face pair is
         # either opposite or edge-adjacent; the shared-edge singularity is
         # unresolved). This guards against silently losing the Duffy path.
-        r_plain = compute_view_factors(m; nquad=6, verbose=false)
+        r_plain = compute_view_factors(m; method=:quadrature, nquad=6, verbose=false)
         @test all(x -> x > 1.2, vec(sum(r_plain.F_elem, dims=2)))
 
         # With Duffy, closure should hold to a fraction of a percent by
         # nquad=10, and reciprocity is exact at any nquad (kernel-symmetric
         # regardless of quadrature accuracy).
         for nq in (6, 10)
-            r = compute_view_factors(m; nquad=nq, use_duffy=true, verbose=false)
+            r = compute_view_factors(m; method=:quadrature, nquad=nq, use_duffy=true, verbose=false)
             @test check_reciprocity(r)
             rs = vec(sum(r.F_elem, dims=2))
             @test all(x -> isapprox(x, 1.0; atol = nq == 6 ? 3e-3 : 5e-4), rs)
@@ -37,7 +37,7 @@
         # Known closed-form values (Modest, Radiative Heat Transfer):
         # opposite unit squares 1 apart: F=0.19982; perpendicular unit squares
         # sharing a common edge: F=0.20004.
-        r = compute_view_factors(m; nquad=10, use_duffy=true, verbose=false)
+        r = compute_view_factors(m; method=:quadrature, nquad=10, use_duffy=true, verbose=false)
         zc = [sum(m.coords[3, e.nodes]) / 4 for e in m.surface_elems]
         i0 = findfirst(z -> isapprox(z, 0.0; atol=1e-9), zc)
         i1 = findfirst(z -> isapprox(z, 1.0; atol=1e-9), zc)
@@ -55,7 +55,7 @@
         m = load_re2(f; verbose=false)
         rm(f)
 
-        r = compute_view_factors(m; monte_carlo=true, n_samples=2000, nquad=10,
+        r = compute_view_factors(m; method=:montecarlo, n_samples=2000, nquad=10,
                                   rng=MersenneTwister(1), verbose=false)
         @test check_reciprocity(r)
         rs = vec(sum(r.F_elem, dims=2))

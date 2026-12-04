@@ -49,9 +49,9 @@ end
 
   @testset "verbose CPU reports" begin
     mesh = facing_plates_with_blocker(half_width=0.25)
-    for (kw, marker) in ((NamedTuple(),             "nquad=4"),
-                         ((use_duffy=true,),        "Duffy for singular pairs"),
-                         ((monte_carlo=true, n_samples=200), "(Monte Carlo)"))
+    for (kw, marker) in (((method=:quadrature,),                 "nquad=4"),
+                         ((method=:quadrature, use_duffy=true), "Duffy for singular pairs"),
+                         ((method=:montecarlo, n_samples=200),  "(Monte Carlo)"))
       r, out = capture_stdout() do
         compute_view_factors(mesh; obstruction_groups=[3], verbose=true, kw...)
       end
@@ -66,13 +66,13 @@ end
 
   @testset "radiating_groups: same answer as the full mesh, cheaper" begin
     mesh = facing_plates_with_blocker(half_width=0.25)
-    full = compute_view_factors(mesh; obstruction_groups=[3], verbose=false)
-    sub = compute_view_factors(mesh; radiating_groups=[1, 2], obstruction_groups=[3],
+    full = compute_view_factors(mesh; method=:quadrature, obstruction_groups=[3], verbose=false)
+    sub = compute_view_factors(mesh; method=:quadrature, radiating_groups=[1, 2], obstruction_groups=[3],
                                 verbose=false)
     @test size(sub.F_elem) == (2, 2)
     @test isapprox(sub.F_elem[1, 2], full.F_elem[1, 2]; atol=1e-12)
     _, out = capture_stdout() do
-      compute_view_factors(mesh; radiating_groups=[1, 2], verbose=true)
+      compute_view_factors(mesh; method=:quadrature, radiating_groups=[1, 2], verbose=true)
     end
     @test occursin("Radiating subset: 2 of 3 elements", out)
     # Documented usage: radiating_groups + non-radiating blockers, default verbose=true.
@@ -80,7 +80,7 @@ end
     # time _compute_cpu prints its "Obstruction groups:" line; that used to throw
     # KeyError(3). The line now falls back to the bare tag.
     r_v, out_v = capture_stdout() do
-      compute_view_factors(mesh; radiating_groups=[1, 2], obstruction_groups=[3], verbose=true)
+      compute_view_factors(mesh; method=:quadrature, radiating_groups=[1, 2], obstruction_groups=[3], verbose=true)
     end
     @test occursin("Obstruction groups: [\"tag 3\"]", out_v)
     @test isapprox(r_v.F_elem[1, 2], full.F_elem[1, 2]; atol=1e-12)
@@ -97,29 +97,29 @@ end
   @testset "Monte Carlo between separated elements, $fam" for fam in (:quad4, :tri3, :quad8, :tri6)
     # 5000 samples is not a perfect square, so the stratified samplers' leftover-
     # point loops run too. factor=0.1 keeps the pair out of the Duffy patch.
-    r = compute_view_factors(plates[fam]; monte_carlo=true, n_samples=5000, factor=0.1,
+    r = compute_view_factors(plates[fam]; method=:montecarlo, n_samples=5000, factor=0.1,
                               rng=Xoshiro(2), verbose=false)
     @test isapprox(r.F_group[1, 2], F_ANALYTIC; rtol=0.04)
     @test check_reciprocity(r)
   end
 
   @testset "Monte Carlo: self_vf and the near-pair patch on non-quad elements" begin
-    r = compute_view_factors(plates[:quad4]; monte_carlo=true, n_samples=400, factor=0.1,
+    r = compute_view_factors(plates[:quad4]; method=:montecarlo, n_samples=400, factor=0.1,
                               self_vf=true, rng=Xoshiro(4), verbose=false)
     @test r.F_elem[1, 1] == 0.0            # a flat element cannot see itself
     # default factor: every Tri3 pair is "near", and Duffy has no singular
     # formula for triangles, so the patch falls back to plain quadrature
-    rt = compute_view_factors(plates[:tri3]; monte_carlo=true, n_samples=400, nquad=6,
+    rt = compute_view_factors(plates[:tri3]; method=:montecarlo, n_samples=400, nquad=6,
                                rng=Xoshiro(5), verbose=false)
-    rq = compute_view_factors(plates[:tri3]; nquad=6, verbose=false)
+    rq = compute_view_factors(plates[:tri3]; method=:quadrature, nquad=6, verbose=false)
     @test isapprox(rt.F_elem, rq.F_elem; atol=1e-8)   # same rule up to ~1e-10
   end
 
   @testset "Duffy on Quad8 matches Quad4 (same straight-sided geometry)" begin
     cube4 = unit_cube_quad4()
     cube8 = to_second_order(cube4)
-    r4 = compute_view_factors(cube4; nquad=10, use_duffy=true, verbose=false)
-    r8 = compute_view_factors(cube8; nquad=10, use_duffy=true, verbose=false)
+    r4 = compute_view_factors(cube4; method=:quadrature, nquad=10, use_duffy=true, verbose=false)
+    r8 = compute_view_factors(cube8; method=:quadrature, nquad=10, use_duffy=true, verbose=false)
     @test isapprox(r8.F_elem, r4.F_elem; atol=1e-9)
     @test all(x -> isapprox(x, 1.0; atol=5e-4), vec(sum(r8.F_elem, dims=2)))
   end
@@ -137,8 +137,8 @@ end
     m8 = to_second_order(m4)
     D = RadiativeViewFactor.DuffyKernel
     @test D.singularity_type(m4.surface_elems[1], m4.surface_elems[2])[1] === D.COMMON_VERTEX
-    r4 = compute_view_factors(m4; nquad=8, use_duffy=true, verbose=false)
-    r8 = compute_view_factors(m8; nquad=8, use_duffy=true, verbose=false)
+    r4 = compute_view_factors(m4; method=:quadrature, nquad=8, use_duffy=true, verbose=false)
+    r8 = compute_view_factors(m8; method=:quadrature, nquad=8, use_duffy=true, verbose=false)
     @test r4.F_elem[1, 2] > 0
     @test isapprox(r8.F_elem, r4.F_elem; atol=1e-9)
     @test check_reciprocity(r8)
@@ -168,7 +168,7 @@ end
 
   @testset "ray-shooting (CPU): curved Quad8 scene, extra blocker-only groups" begin
     for fam in (:quad8, :tri6)
-      r = compute_view_factors(plates[fam]; raytrace=true, n_rays=40_000, rng=Xoshiro(6),
+      r = compute_view_factors(plates[fam]; method=:raytrace, n_rays=40_000, rng=Xoshiro(6),
                                 verbose=false)
       @test isapprox(r.F_group[1, 2], F_ANALYTIC; rtol=0.05)
     end
@@ -176,7 +176,7 @@ end
     # (tagged 0), so rays that hit it are absorbed and never reach the top plate.
     mesh = facing_plates_with_blocker(half_width=0.5)
     r, out = capture_stdout() do
-      compute_view_factors(mesh; raytrace=true, n_rays=2000, rng=Xoshiro(7),
+      compute_view_factors(mesh; method=:raytrace, n_rays=2000, rng=Xoshiro(7),
                             radiating_groups=[1, 2], obstruction_groups=[3], verbose=true)
     end
     @test r.F_group[1, 2] == 0.0
@@ -188,14 +188,14 @@ end
   @testset "GPU dispatch plumbing" begin
     Asm = RadiativeViewFactor.Assembly
     mesh = plates[:quad4]
-    dummy = compute_view_factors(mesh; verbose=false)
+    dummy = compute_view_factors(mesh; method=:quadrature, verbose=false)
     seen = Ref{Any}(nothing)
     stub = (m, nquad, backend, FloatT, ArrayT; kw...) ->
              (seen[] = (nquad=nquad, backend=backend, FloatT=FloatT, ArrayT=ArrayT, kw=kw); dummy)
     original = Asm._GPU_HOOK_REF[]
     try
       Asm.register_gpu_hook!(stub)
-      r = compute_view_factors(mesh; backend=RegisteredBackend(), nquad=5, n_rays=77,
+      r = compute_view_factors(mesh; method=:quadrature, backend=RegisteredBackend(), nquad=5, n_rays=77,
                                 obstruction_groups=Int[], verbose=false)
       @test r === dummy
       @test seen[].backend isa RegisteredBackend
@@ -203,21 +203,21 @@ end
       @test seen[].kw[:n_rays] == 77 && seen[].kw[:raytrace] == false
 
       # use_duffy is forwarded to the device path (no longer "CPU-only")
-      @test_logs compute_view_factors(mesh; backend=RegisteredBackend(), use_duffy=true,
+      @test_logs compute_view_factors(mesh; method=:quadrature, backend=RegisteredBackend(), use_duffy=true,
                                        verbose=false)
       @test seen[].kw[:use_duffy] === true
 
       # a backend *type* is instantiated; on the CPU backend it is not a GPU dispatch
       seen[] = nothing
-      compute_view_factors(mesh; backend=KernelAbstractions.CPU, verbose=false)
+      compute_view_factors(mesh; method=:quadrature, backend=KernelAbstractions.CPU, verbose=false)
       @test seen[] === nothing
 
       Asm._GPU_HOOK_REF[] = nothing
-      @test_throws ErrorException compute_view_factors(mesh; backend=RegisteredBackend(), verbose=false)
+      @test_throws ErrorException compute_view_factors(mesh; method=:quadrature, backend=RegisteredBackend(), verbose=false)
     finally
       Asm.register_gpu_hook!(original)
     end
-    @test_throws ErrorException compute_view_factors(mesh; backend=UnregisteredBackend(), verbose=false)
+    @test_throws ErrorException compute_view_factors(mesh; method=:quadrature, backend=UnregisteredBackend(), verbose=false)
   end
 
   @testset ".re2: unmatched mid-side records are dropped with a warning; reverse_normals" begin
@@ -293,5 +293,57 @@ end
     @test err isa ErrorException
     @test occursin("No entities of dimension 2", err.msg)
     rm(f)
+  end
+
+  @testset "method selection, fallback and deprecated flags" begin
+    mesh = plates[:quad4]
+    F(r) = r.F_elem
+
+    # ray tracing is the default for 3-D meshes, and quiet by default
+    r_def, out = capture_stdout() do
+      compute_view_factors(mesh; n_rays=500, rng=Xoshiro(1))
+    end
+    @test out == ""
+    @test F(r_def) == F(compute_view_factors(mesh; method=:raytrace,
+                                             n_rays=500, rng=Xoshiro(1)))
+    @test F(r_def) != F(compute_view_factors(mesh; method=:quadrature))
+
+    # self_vf: the default falls back to quadrature, and says so if verbose
+    r_sv, out = capture_stdout() do
+      compute_view_factors(mesh; self_vf=true, verbose=true)
+    end
+    @test F(r_sv) == F(compute_view_factors(mesh; method=:quadrature,
+                                            self_vf=true))
+    @test occursin("Using method=:quadrature", out)
+    @test_throws ErrorException compute_view_factors(mesh; method=:raytrace,
+                                                     self_vf=true)
+
+    # curve mesh: the default falls back to quadrature. h=2 meshes each side
+    # as one Line2 with no interior node, so the orientation pass cannot
+    # find its curve entity and warns.
+    f = tempname() * ".msh"
+    write_square_msh(f; order=1, surface_group=true, h=2.0)
+    m1 = @test_logs (:warn, r"Cannot find curve entity") match_mode=:any load_mesh(
+        f; surface_dim=1, verbose=false)
+    rm(f)
+    @test F(compute_view_factors(m1)) ==
+          F(compute_view_factors(m1; method=:quadrature))
+    @test_throws ErrorException compute_view_factors(m1; method=:raytrace)
+
+    @test_throws ErrorException compute_view_factors(mesh; method=:quad)
+
+    # deprecated Bool flags map onto method (warning under --depwarn=yes)
+    @test F(@test_deprecated compute_view_factors(mesh; raytrace=true,
+            n_rays=500, rng=Xoshiro(1))) == F(r_def)
+    @test F(@test_deprecated compute_view_factors(mesh; raytrace=false)) ==
+          F(compute_view_factors(mesh; method=:quadrature))
+    r_mc = @test_deprecated compute_view_factors(mesh; monte_carlo=true,
+                                                 n_samples=200,
+                                                 rng=Xoshiro(2))
+    @test F(r_mc) == F(compute_view_factors(mesh; method=:montecarlo,
+                                            n_samples=200, rng=Xoshiro(2)))
+    @test_throws ErrorException compute_view_factors(mesh;
+                                                     method=:raytrace,
+                                                     raytrace=true)
   end
 end

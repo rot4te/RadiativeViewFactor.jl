@@ -122,9 +122,14 @@ Return a copy of `result` whose `F_elem` satisfies both
     Σⱼ Fᵢⱼ = 1            (closure, every row)
     Aᵢ Fᵢⱼ = Aⱼ Fⱼᵢ        (reciprocity, with `result.A_elem`)
 
-to machine precision, by alternating a symmetrisation of `Aᵢ Fᵢⱼ` with a
+to within `tol`, by alternating a symmetrisation of `Aᵢ Fᵢⱼ` with a
 rescaling of each row — each step perturbs the other, so they are iterated
 (at most `iters` times, stopping once both residuals are below `tol`).
+
+The iteration can stall above `tol`: on `test/tall_cavity.re2` (ray
+shooting, 2000 rays) it stops at 200 iterations with a row-sum residual of
+about `1e-8`. The final residuals are printed when `verbose=true`; raise
+`iters` to continue.
 
 # Why a converged calculation still needs this
 
@@ -149,6 +154,11 @@ from `compute_view_factors(...; radiating_groups=...)`, or any geometry open
 to the surroundings, has rows that legitimately sum to less than 1 (see
 [`check_closure`](@ref)), and forcing them to 1 would invent radiation that
 is not there.
+
+Rows that are entirely zero after symmetrisation belong to elements that
+exchange nothing with anything, such as the periodic faces of
+`compute_view_factors(...; periodic_pairs=...)`. They are left at zero
+and excluded from the row-sum residual.
 """
 function enforce_closure(result::ViewFactorResult, mesh::MeshData;
                          iters::Int=200, tol::Float64=1e-12,
@@ -161,8 +171,11 @@ function enforce_closure(result::ViewFactorResult, mesh::MeshData;
         M = 0.5 .* (M .+ transpose(M))    # reciprocity
         F = M ./ A
         rows = vec(sum(F, dims=2))
-        F  ./= rows                       # closure
-        row_err = maximum(abs.(rows .- 1.0))
+        # After symmetrisation a row is all zero only if its column is too:
+        # the element exchanges nothing (e.g. a periodic face). Leave it.
+        live = rows .> 0
+        F  ./= ifelse.(live, rows, 1.0)   # closure
+        row_err = maximum(abs.(rows[live] .- 1.0); init = 0.0)
         M2      = A .* F
         rec_err = maximum(abs.(M2 .- transpose(M2))) / max(maximum(M2), 1e-30)
         (row_err < tol && rec_err < tol) && break

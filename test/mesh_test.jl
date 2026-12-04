@@ -111,7 +111,7 @@ end
   m1 = load_mesh(f1; verbose=false)
   @test all(e -> e.family === :tri3, m1.surface_elems)   # genuinely unstructured tris
   @test length(m1.group_tags) == 2
-  r1 = compute_view_factors(m1; nquad=4, verbose=false)
+  r1 = compute_view_factors(m1; method=:quadrature, nquad=4, verbose=false)
   b = findfirst(==("bottom"), r1.group_names)
   t = findfirst(==("top"), r1.group_names)
   @test isapprox(r1.F_group[b, t], analytic; atol=5e-3)
@@ -122,7 +122,7 @@ end
   make_two_plates_msh(f2, 2, 0.2)
   m2 = load_mesh(f2; verbose=false)
   @test all(e -> e.family === :tri, m2.surface_elems)
-  r2 = compute_view_factors(m2; nquad=4, verbose=false)
+  r2 = compute_view_factors(m2; method=:quadrature, nquad=4, verbose=false)
   b2 = findfirst(==("bottom"), r2.group_names)
   t2 = findfirst(==("top"), r2.group_names)
   @test isapprox(r2.F_group[b2, t2], analytic; atol=5e-3)

@@ -88,7 +88,7 @@ end
   @test m_route.group_elems == m.group_elems
 
   # Loaded geometry is usable: bottom→top of a unit cube, F ≈ 0.19982
-  r = compute_view_factors(m; nquad=6, use_duffy=true, verbose=false)
+  r = compute_view_factors(m; method=:quadrature, nquad=6, use_duffy=true, verbose=false)
   @test isapprox(r.A_elem[1], 1.0; atol=1e-9)
   @test isapprox(r.F_elem[1, 2], 0.19982; atol=2e-4)
   @test all(isapprox.(vec(sum(r.F_elem; dims=2)), 1.0; atol=1e-2))

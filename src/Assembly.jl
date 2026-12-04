@@ -15,6 +15,7 @@ import ..MCKernel:         element_pair_view_factor_mc, sample_element_mc,
 import ..DuffyKernel:      element_pair_view_factor_duffy, singularity_type,
                            patch_adjacent_pairs_duffy!, near_pairs
 import ..RayTraceKernel:   SceneBVH, build_scene_bvh, raytrace_element
+import ..Periodic:       PeriodicPair, _resolve_periodic_pairs
 import ..ElementBounds:    ElementBound, build_element_bounds, pair_can_see
 import ..Results:          ViewFactorResult, _aggregate, aggregate_by_group,
                            check_reciprocity, check_closure
@@ -28,18 +29,137 @@ export compute_view_factors,
        build_bvh_lookup
 
 """
-    compute_view_factors(mesh; nquad=4, obstruction_groups=Int[],
-                         radiating_groups=Int[], backend=CPU(),
-                         self_vf=false, monte_carlo=false, n_samples=5000,
-                         rng=Random.default_rng(), use_duffy=false,
-                         factor=3.0, facing_cull=true,
-                         raytrace=false, n_rays=10000, verbose=true)
-                         -> ViewFactorResult
+    compute_view_factors(mesh; method=:raytrace, n_rays=10000,
+                         nquad=4, n_samples=5000,
+                         obstruction_groups=Int[], radiating_groups=Int[],
+                         periodic_pairs=[], backend=CPU(),
+                         rng=Random.default_rng(), self_vf=false,
+                         use_duffy=false, factor=3.0, facing_cull=true,
+                         verbose=false) -> ViewFactorResult
 
 Assemble the full view factor matrix at element and physical-group level.
 
+# Methods
+
+`method` picks the estimator:
+
+- `:raytrace` (default): ray-shooting Monte Carlo, controlled by `n_rays`.
+  For 3-D meshes of any size, obstructed or not.
+- `:quadrature`: Gauss–Legendre quadrature, controlled by `nquad`. For
+  curve (2-D) meshes, `self_vf`, and deterministic results.
+- `:montecarlo`: pair-area Monte Carlo sampling, controlled by
+  `n_samples`. For large meshes where quadrature is too slow but pairs
+  must still be integrated one by one.
+
+When `method` is not given and ray shooting cannot handle the case (a
+curve mesh, `mesh.mesh_dim == 1`, or `self_vf=true`), quadrature is used
+instead (noted when `verbose=true`). An explicit `method=:raytrace` for
+such a case is an error.
+
+**`:raytrace`.** For each element, shoot `n_rays` cosine-weighted rays and
+tally which element each first hits, via one BVH over the *whole*
+radiating mesh: O(N·n_rays·log N) instead of the O(N²) pair loop the other
+two methods always pay. Obstruction is a side effect of the same query,
+not a separate check: radiating elements obstruct each other
+automatically (a real behavioural difference from the other two methods,
+which only apply obstruction for groups listed in `obstruction_groups`);
+here `obstruction_groups` only adds *extra*, non-radiating blocker
+geometry to the scene. No adjacent-pair singularity exists for this
+estimator (it never evaluates 1/r²), so `use_duffy`, the Duffy patch,
+`factor` and `facing_cull` do not apply. Runs on CPU or GPU with its own
+GPU kernel (`GPURayTraceKernels.jl`), one thread per *element*. 3-D meshes
+only; incompatible with `self_vf` (a ray is never tested against its own
+origin element). Reciprocity is enforced by construction (each unordered
+pair's two independent estimates, one from each side, are averaged), so
+results are exactly symmetric despite being stochastic. The same
+averaging is why row sums on a closed enclosure are only approximately 1
+(ordinary MC noise, shrinking with `n_rays`): each element's own rays
+alone would close exactly, but every off-diagonal entry blends in the
+*other* element's independent estimate too; use [`enforce_closure`](@ref)
+for exact closure. See the module docstring in `RayTraceKernel.jl` for the
+derivation and `changelog.md` for validation against analytic cases and
+against quadrature (including a case where quadrature itself was the less
+accurate one, under-resolving a sharp obstruction shadow boundary).
+
+**`:quadrature`.** Integrate every element pair's double area integral
+with `nquad`-point Gauss–Legendre rules (Dunavant rules on triangles).
+Deterministic. Optionally Duffy-transformed for touching pairs
+(`use_duffy`). The only method for curve meshes and for `self_vf`.
+
+**`:montecarlo`.** Stratified Monte Carlo area sampling instead of
+quadrature for the O(N²) bulk of element pairs. The 1/r² kernel has
+*unbounded* variance for pairs sharing a vertex or edge, so no amount of
+sampling fixes those; this method therefore always patches those O(N)
+pairs afterward with the deterministic Duffy transform (using `nquad`; on
+the device on a GPU backend), on top of whichever backend the bulk ran
+on. `use_duffy` has no separate effect here.
+
 # Arguments
-- `mesh`                : `MeshData` returned by `load_mesh`
+
+Common to all methods:
+
+- `mesh`                : `MeshData` returned by `load_mesh` or `load_re2`
+- `method`              : `:raytrace` (default), `:quadrature` or
+                          `:montecarlo`; see above
+- `obstruction_groups`  : physical group tags that may occlude rays. For
+                          `:quadrature` and `:montecarlo`, source and
+                          destination groups are excluded automatically per
+                          pair, and the list also applies to the Monte Carlo
+                          near-pair Duffy patch; obstruction geometry is
+                          triangulated from element corner nodes only, so a
+                          curved 2nd-order blocker is treated as flat. For
+                          `:raytrace`, see above.
+- `radiating_groups`    : restrict the *radiating* surface to these physical
+                          group tags; every other group still obstructs (if
+                          listed in `obstruction_groups`) but is not itself
+                          assembled. Empty (default) means every group radiates.
+                          Because assembly is dense over whatever it is handed,
+                          this turns an `O(N_total²)` problem into
+                          `O(N_radiating²)`: asking for one pair of surfaces
+                          in a mesh full of shadowing bodies no longer
+                          computes the view factors *between* those shadowing
+                          bodies. On a reactor fuel-assembly slice,
+                          `FA_wall → Pin_11` with 19 shadowing pins loaded
+                          drops from 18400 radiating elements to 3040 — 37x
+                          fewer pairs. The returned
+                          `F_group` covers only the radiating groups. **The
+                          enclosure is deliberately open, so row sums no longer
+                          approach 1 and `check_closure` is not meaningful**;
+                          reciprocity is unaffected. See
+                          [`restrict_to_radiating`](@ref).
+- `backend`             : `CPU()` (default), `CUDABackend()`, or `MetalBackend()`
+- `rng`                 : RNG for the CPU Monte Carlo methods (`:raytrace` and
+                          `:montecarlo`). Pass a seeded RNG (e.g.
+                          `Xoshiro(42)`) for reproducible results. Ignored on
+                          GPU, where a fresh random seed is drawn on each call.
+- `verbose`             : print progress and row-sum diagnostics (default
+                          `false`)
+
+`:raytrace`:
+
+- `n_rays`              : rays **per element** (default 10000). Unlike
+                          `n_samples` (which counts point-pairs per element
+                          *pair*), one ray-shooting pass from an element
+                          estimates its view factor to *every* other element
+                          at once, so this is not directly comparable to
+                          `n_samples` — tune per-case rather than assuming
+                          the same order of magnitude applies.
+- `nquad`               : only used to compute element areas.
+- `periodic_pairs`      : translational periodic boundaries, as a vector of
+                          pairs of group names or tags, e.g.
+                          `[("MSH#3", "MSH#4")]` (default none). CPU only. Each
+                          pair must be two parallel planar groups that match
+                          face for face under one translation, which is
+                          computed and checked here (see
+                          [`find_periodic_candidates`](@ref RadiativeViewFactor.Periodic.find_periodic_candidates)).
+                          A ray reaching one group re-enters through the
+                          other with the same direction. Periodic faces stay
+                          in the result, so its rows match the mesh, but their
+                          rows and columns of `F_elem` are zero: they neither
+                          emit nor absorb. Every unlisted group is diffuse.
+
+`:quadrature`:
+
 - `nquad`               : Gauss points per direction; `nquad²` points on each
                           quadrilateral element (`nquad` on each curve element),
                           so the pair integral costs `nquad⁴` point-pairs per
@@ -47,183 +167,95 @@ Assemble the full view factor matrix at element and physical-group level.
                           point-pairs at the default `nquad=4`. Triangles use
                           a Dunavant rule instead, with 1, 3, 7 or 13 points for
                           `nquad` = 1, 2, 3 or ≥ 4. Compare `n_samples` below,
-                          which counts point-pairs directly. When
-                          `monte_carlo=true`, only used for the adjacent-pair
-                          Duffy patch (see `monte_carlo` below), not the bulk
-                          sampling. With `raytrace=true`, only used to compute
-                          element areas.
-- `obstruction_groups`  : physical group tags that may occlude rays. Source and
-                          destination groups are excluded automatically per pair.
-                          Also applied to the Monte Carlo near-pair Duffy patch.
-                          Obstruction geometry is triangulated from element
-                          corner nodes only, so a curved 2nd-order blocker is
-                          treated as flat.
-- `radiating_groups`    : restrict the *radiating* surface to these physical
-                          group tags; every other group still obstructs (if
-                          listed in `obstruction_groups`) but is not itself
-                          assembled. Empty (default) means every group radiates,
-                          the previous behaviour. Because assembly is dense over
-                          whatever it is handed, this turns an `O(N_total²)`
-                          problem into `O(N_radiating²)`: asking for one pair of
-                          surfaces in a mesh full of shadowing bodies no longer
-                          computes the view factors *between* those shadowing
-                          bodies. On a reactor fuel-assembly slice, `FA_wall →
-                          Pin_11` with 19 shadowing pins loaded drops from 18400
-                          radiating elements to 3040 — 37x fewer pairs.
-                          The returned `F_group` covers only the radiating
-                          groups. **The enclosure is deliberately open, so row
-                          sums no longer approach 1 and `check_closure` is not
-                          meaningful**; reciprocity is unaffected. See
-                          [`restrict_to_radiating`](@ref).
-- `backend`             : `CPU()` (default), `CUDABackend()`, or `MetalBackend()`
+                          which counts point-pairs directly.
 - `self_vf`             : include self view factors (concave elements). CPU only
-                          — silently ignored on GPU backends — and an error with
-                          `raytrace=true`.
-- `monte_carlo`         : use stratified Monte Carlo area-sampling instead of
-                          Gauss–Legendre quadrature for the O(N²) bulk of
-                          element pairs — the fastest option for large meshes,
-                          especially on GPU. The 1/r² kernel has *unbounded*
-                          variance for pairs sharing a vertex or edge, so no
-                          amount of sampling fixes those; this function
-                          therefore always patches those O(N) pairs
-                          afterward with the deterministic Duffy transform
-                          (using `nquad` above; on the device on a GPU
-                          backend), on top of whichever backend the bulk
-                          ran on. `use_duffy` has
-                          no separate effect here — the patch is
-                          unconditional whenever `monte_carlo=true`.
-- `n_samples`           : MC sample pairs **per element pair** (default 5000).
-                          Ignored when `monte_carlo=false`. Variance decreases
-                          as O(1/N) for the (non-adjacent) pairs Monte Carlo
-                          handles. This counts point-pairs directly, so it is
-                          `nquad⁴` — not `nquad²` — that it should be compared
-                          against: `n_samples=5000` does ~20x the kernel
-                          evaluations of the default `nquad=4`, and with
-                          `obstruction_groups` set, ~20x the BVH ray casts,
-                          since both paths ray-cast once per kernel-positive
-                          point-pair. On CPU that made a 4320-element
-                          obstructed case take 1368 s at `n_samples=5000`
-                          versus 60 s at `nquad=4`, for answers agreeing to 5
-                          decimals. The default of 5000 is the value used
-                          throughout `benchmarks/howell/` (115 catalog points,
-                          96% within 1% of the published value, median error
-                          0.008%) — at that sample count the MC estimator's
-                          own noise is typically 10-1000x smaller than the
-                          mesh's discretization error against the analytic
-                          answer, so raising it further mostly buys accuracy
-                          the mesh cannot use. Lower it for a quick look at a
-                          large mesh; raise it only if `n_samples` sweeps on
-                          your own geometry show the noise still dominates.
-- `rng`                 : RNG for the CPU Monte Carlo paths (`monte_carlo` and
-                          `raytrace`). Pass a seeded RNG (e.g.
-                          `MersenneTwister(42)`) for reproducible results.
-                          Ignored on GPU, where a fresh random seed is drawn on
-                          each call.
+                          — silently ignored on GPU backends.
 - `use_duffy`           : apply the Duffy singularity transformation (see
                           `DuffyKernel.jl`) for same-order quad pairs (Quad4
-                          or Quad8) sharing a vertex or edge, in the plain
-                          quadrature path, on the CPU or (for 3-D meshes) on
-                          a GPU backend, where the touching pairs are
-                          re-evaluated by a device kernel. Has no effect when
-                          `monte_carlo=true` (that path always Duffy-patches
-                          adjacent pairs regardless of this flag) or
-                          `raytrace=true`. Not applicable to curve meshes.
-- `factor`              : near-pair patch radius, in element diameters (see
-                          `near_pairs` in `DuffyKernel.jl`) — only used when
-                          `monte_carlo=true`, to decide which O(N) pairs get
-                          the deterministic Duffy patch instead of the raw
-                          MC estimate. Raising it does not, by itself, make
-                          those pairs more accurate — `nquad` (above) is
-                          what governs the patch's own resolution, and is
-                          the more effective lever for closure error on
-                          meshes with large or elongated elements.
-- `raytrace`            : use ray-shooting Monte Carlo (`RayTraceKernel.jl`)
-                          instead of either quadrature or the pair-area
-                          `monte_carlo` above. For each element, shoots
-                          `n_rays` cosine-weighted rays and tallies which
-                          element each first hits, via one BVH over the
-                          *whole* radiating mesh — O(N·n_rays·log N) instead
-                          of the O(N²) pair loop the other two paths always
-                          pay. Obstruction is then a side effect of the same
-                          query, not a separate check: radiating elements
-                          obstruct each other automatically (a real
-                          behavioural difference from the other two paths,
-                          which only apply obstruction for groups explicitly
-                          listed in `obstruction_groups` — see that argument
-                          above);
-                          `obstruction_groups` here only adds *extra*,
-                          non-radiating blocker geometry to the scene. No
-                          adjacent-pair singularity exists for this
-                          estimator (it never evaluates 1/r²), so
-                          `use_duffy`/the Duffy patch/`factor` do not apply.
-                          `facing_cull` does not apply either (there is no
-                          O(N²) pair loop to cull). Runs on CPU or GPU
-                          (`backend=CUDABackend()`/`MetalBackend()`, same as
-                          `monte_carlo`) with its own GPU kernel
-                          (`GPURayTraceKernels.jl`); one thread per *element*
-                          on GPU, not per pair. 3-D meshes only
-                          (`mesh.mesh_dim == 2`); incompatible with
-                          `self_vf` (a ray is never tested against its own
-                          origin element) and with `monte_carlo=true`.
-                          Reciprocity is enforced by construction (each
-                          unordered pair's two independent ray-based
-                          estimates — from each side — are averaged), so
-                          results are exactly symmetric despite being
-                          stochastic, unlike a raw hit-count would be. This
-                          same averaging is why row sums on a closed
-                          enclosure are only approximately 1 (ordinary MC
-                          noise, shrinking with `n_rays`) rather than exact:
-                          each element's own rays alone would close exactly,
-                          but every off-diagonal entry blends in the
-                          *other* element's independent estimate too. See
-                          the module docstring in `RayTraceKernel.jl` for the
-                          derivation and `changelog.md` for validation
-                          against analytic cases and against quadrature
-                          (including a case where quadrature itself was the
-                          less accurate one, under-resolving a sharp
-                          obstruction shadow boundary).
-- `n_rays`              : rays **per element** (default 10000) when
-                          `raytrace=true`; ignored otherwise. Unlike
-                          `n_samples` (which counts point-pairs per element
-                          *pair*), one ray-shooting pass from an element
-                          estimates its view factor to *every* other element
-                          at once, so this is not directly comparable to
-                          `n_samples` — tune per-case rather than assuming
-                          the same order of magnitude applies.
+                          or Quad8) sharing a vertex or edge, on the CPU or
+                          (for 3-D meshes) on a GPU backend, where the
+                          touching pairs are re-evaluated by a device kernel.
+                          Not applicable to curve meshes.
 - `facing_cull`         : reject element pairs that provably cannot see each
-                          other before integrating them (default `true`). Each
-                          element gets a conservative bounding box for its points
-                          and another for its normals (O(N)); a pair whose kernel
-                          is then provably zero at every point pair is skipped
-                          in O(1) instead of
-                          being discovered zero one quadrature point — or one
-                          MC sample, or one BVH ray cast — at a time. Results
-                          are unchanged; on closed convex bodies (tube bundles,
-                          pebble beds) most pairs face away and this is a large
-                          saving. Set `false` to disable, e.g. for a mesh whose
-                          2nd-order elements are curved sharply enough that the
-                          sampled bounds might not contain them (see
-                          `ElementBounds`).
-- `verbose`             : print progress and row-sum diagnostics
+                          other before integrating them (default `true`; also
+                          used by `:montecarlo`). Each element gets a
+                          conservative bounding box for its points and another
+                          for its normals (O(N)); a pair whose kernel is then
+                          provably zero at every point pair is skipped in O(1)
+                          instead of being discovered zero one quadrature
+                          point — or one MC sample, or one BVH ray cast — at a
+                          time. Results are unchanged; on closed convex bodies
+                          (tube bundles, pebble beds) most pairs face away and
+                          this is a large saving. Set `false` to disable, e.g.
+                          for a mesh whose 2nd-order elements are curved
+                          sharply enough that the sampled bounds might not
+                          contain them (see `ElementBounds`).
+
+`:montecarlo`:
+
+- `n_samples`           : MC sample pairs **per element pair** (default 5000).
+                          Variance decreases as O(1/N) for the (non-adjacent)
+                          pairs Monte Carlo handles. This counts point-pairs
+                          directly, so it is `nquad⁴` — not `nquad²` — that it
+                          should be compared against: `n_samples=5000` does
+                          ~20x the kernel evaluations of the default `nquad=4`,
+                          and with `obstruction_groups` set, ~20x the BVH ray
+                          casts, since both paths ray-cast once per
+                          kernel-positive point-pair. On CPU that made a
+                          4320-element obstructed case take 1368 s at
+                          `n_samples=5000` versus 60 s at `nquad=4`, for
+                          answers agreeing to 5 decimals. The default of 5000
+                          is the value used throughout `benchmarks/howell/`
+                          (115 catalog points, 96% within 1% of the published
+                          value, median error 0.008%) — at that sample count
+                          the MC estimator's own noise is typically 10-1000x
+                          smaller than the mesh's discretization error against
+                          the analytic answer, so raising it further mostly
+                          buys accuracy the mesh cannot use. Lower it for a
+                          quick look at a large mesh; raise it only if
+                          `n_samples` sweeps on your own geometry show the
+                          noise still dominates.
+- `nquad`               : resolution of the adjacent-pair Duffy patch, not
+                          the bulk sampling.
+- `factor`              : near-pair patch radius, in element diameters (see
+                          `near_pairs` in `DuffyKernel.jl`): which O(N) pairs
+                          get the deterministic Duffy patch instead of the raw
+                          MC estimate. Raising it does not, by itself, make
+                          those pairs more accurate — `nquad` is what governs
+                          the patch's own resolution, and is the more
+                          effective lever for closure error on meshes with
+                          large or elongated elements.
+
+Deprecated:
+
+- `raytrace`, `monte_carlo` : the former Bool switches. `raytrace=true` means
+                          `method=:raytrace`, `monte_carlo=true` means
+                          `method=:montecarlo`, and both `false` means
+                          `method=:quadrature`. Still accepted, with a
+                          deprecation warning; cannot be combined with
+                          `method`.
 
 # Returns
 A [`ViewFactorResult`](@ref). Its `F_group` is ordered by the sorted group tags in
 `result.group_tags`; with `radiating_groups` set it covers only those groups.
 Curve meshes (`mesh.mesh_dim == 1`) give 2D view factors; they run on the CPU
-only and cannot use `raytrace`.
+only and use `:quadrature` or `:montecarlo`.
 
 # Examples
 ```julia
-result = compute_view_factors(mesh; nquad=6)
-result = compute_view_factors(mesh; nquad=6, use_duffy=true)
-result = compute_view_factors(mesh; monte_carlo=true, n_samples=50000)               # CPU
-result = compute_view_factors(mesh; monte_carlo=true, n_samples=50000,
-                               backend=CUDABackend())                                 # GPU — fastest for large meshes
-result = compute_view_factors(mesh; raytrace=true, n_rays=10000)                     # CPU, fastest for large/obstructed 3D meshes
+# ray tracing, 10000 rays per element
+result = compute_view_factors(mesh)
+# more rays, reproducible
+result = compute_view_factors(mesh; n_rays=50_000, rng=Xoshiro(1))
+result = compute_view_factors(mesh; method=:quadrature, nquad=6)
+result = compute_view_factors(mesh; method=:quadrature, nquad=6, use_duffy=true)
+result = compute_view_factors(mesh; method=:montecarlo, n_samples=50000)
+result = compute_view_factors(mesh; method=:montecarlo, n_samples=50000,
+                               backend=CUDABackend())  # GPU
 
 # Just one pair of surfaces, with everything else still shadowing them:
 all_tags = collect(keys(mesh.group_tags))
-result = compute_view_factors(mesh; nquad=4,
+result = compute_view_factors(mesh; method=:quadrature, nquad=4,
                                radiating_groups   = [wall_tag, pin_tag],
                                obstruction_groups = all_tags)
 ```
@@ -234,27 +266,47 @@ function compute_view_factors(mesh               ::MeshData;
                                radiating_groups  ::Vector{Int}  = Int[],
                                backend                          = CPU(),
                                self_vf           ::Bool         = false,
-                               monte_carlo       ::Bool         = false,
+                               method            ::Union{Symbol,Nothing} = nothing,
                                n_samples         ::Int          = 5000,
                                rng               ::AbstractRNG  = Random.default_rng(),
                                use_duffy         ::Bool         = false,
                                factor            ::Float64      = 3.0,
                                facing_cull       ::Bool         = true,
-                               raytrace          ::Bool         = false,
                                n_rays            ::Int          = 10000,
-                               verbose           ::Bool         = true)::ViewFactorResult
+                               periodic_pairs    ::AbstractVector = Tuple[],
+                               raytrace          ::Union{Bool,Nothing} = nothing,
+                               monte_carlo       ::Union{Bool,Nothing} = nothing,
+                               verbose           ::Bool         = false)::ViewFactorResult
 
     backend isa Type && (backend = backend())
 
-    if raytrace
-        monte_carlo &&
-            error("raytrace and monte_carlo are two different Monte Carlo " *
-                  "estimators; pick one (raytrace=true, monte_carlo=false).")
-        self_vf &&
-            error("raytrace does not support self_vf: a ray is never tested " *
-                  "against its own origin element. Use the default (quadrature) " *
-                  "or monte_carlo=true path for self-view factors.")
+    method = _resolve_method(method, raytrace, monte_carlo, mesh.mesh_dim,
+                             self_vf, verbose)
+    raytrace    = method === :raytrace
+    monte_carlo = method === :montecarlo
+
+    periodic = PeriodicPair[]
+    if !isempty(periodic_pairs)
+        raytrace ||
+            error("periodic_pairs is only supported with method=:raytrace.")
+        (backend isa CPU) ||
+            error("periodic_pairs is not supported on the GPU backend yet.")
+        # resolved on the full mesh: radiating_groups may drop the
+        # periodic groups' elements, but their tags and soups survive
+        periodic = _resolve_periodic_pairs(mesh, periodic_pairs)
+        if verbose
+            for pr in periodic
+                println("  Periodic pair: ", mesh.group_tags[pr.a], " -> ",
+                        mesh.group_tags[pr.b], ", t = ", Vector(pr.t))
+            end
+        end
     end
+
+    raytrace && self_vf &&
+        error("method=:raytrace does not support self_vf: a ray is never " *
+              "tested against its own origin element. Use " *
+              "method=:quadrature or method=:montecarlo for self-view " *
+              "factors.")
 
     # Restrict the radiating surface before anything else: every path below
     # assembles a dense matrix over `mesh.surface_elems`, so this is what makes
@@ -274,8 +326,9 @@ function compute_view_factors(mesh               ::MeshData;
 
     if mesh.mesh_dim == 1
         raytrace &&
-            error("raytrace does not support curve meshes (mesh_dim=1) yet. " *
-                  "Use monte_carlo=true or the default quadrature path.")
+            error("method=:raytrace does not support curve meshes " *
+                  "(mesh_dim=1) yet. Use method=:quadrature or " *
+                  "method=:montecarlo.")
         (backend isa CPU) ||
             error("GPU backend does not support curve meshes (mesh_dim=1). " *
                   "Use the CPU backend for 2D per-unit-depth view factors.")
@@ -292,11 +345,49 @@ function compute_view_factors(mesh               ::MeshData;
 
     raytrace &&
         return _compute_cpu_raytrace(mesh, nquad, obstruction_groups, n_rays,
-                                     rng, verbose)
+                                     rng, verbose, periodic)
 
     return _compute_cpu(mesh, nquad, obstruction_groups, self_vf, verbose,
                          mesh.mesh_dim, monte_carlo, n_samples, rng, use_duffy,
                          factor, facing_cull)
+end
+
+"""Pick the estimator from `method` and the deprecated `raytrace` /
+`monte_carlo` switches. See `compute_view_factors`, section Methods."""
+function _resolve_method(method::Union{Symbol,Nothing},
+                         raytrace::Union{Bool,Nothing},
+                         monte_carlo::Union{Bool,Nothing},
+                         mesh_dim::Int, self_vf::Bool,
+                         verbose::Bool)::Symbol
+    if raytrace !== nothing || monte_carlo !== nothing
+        method === nothing ||
+            error("pass either `method` or the deprecated `raytrace`/" *
+                  "`monte_carlo` keywords, not both.")
+        rt = something(raytrace, false)
+        mc = something(monte_carlo, false)
+        rt && mc &&
+            error("raytrace and monte_carlo are two different Monte Carlo " *
+                  "estimators; pick one with method=:raytrace or " *
+                  "method=:montecarlo.")
+        method = rt ? :raytrace : mc ? :montecarlo : :quadrature
+        Base.depwarn("`raytrace` and `monte_carlo` are deprecated; use " *
+                     "`method=:$method` instead.", :compute_view_factors)
+        return method
+    end
+    if method === nothing
+        if mesh_dim == 1 || self_vf
+            verbose && println("  Using method=:quadrature (ray tracing ",
+                               "does not support ",
+                               mesh_dim == 1 ? "curve meshes" : "self_vf",
+                               ").")
+            return :quadrature
+        end
+        return :raytrace
+    end
+    method in (:raytrace, :quadrature, :montecarlo) ||
+        error("unknown method=:$method; use :raytrace, :quadrature or " *
+              ":montecarlo.")
+    return method
 end
 
 """
@@ -519,7 +610,9 @@ function _compute_cpu_raytrace(mesh              ::MeshData,
                                 obstruction_groups::Vector{Int},
                                 n_rays            ::Int,
                                 rng               ::AbstractRNG,
-                                verbose           ::Bool)::ViewFactorResult
+                                verbose           ::Bool,
+                                periodic          ::Vector{PeriodicPair} =
+                                    PeriodicPair[])::ViewFactorResult
 
     elems  = mesh.surface_elems
     coords = mesh.coords
@@ -538,7 +631,11 @@ function _compute_cpu_raytrace(mesh              ::MeshData,
     # One BVH over the whole radiating mesh (self-obstructing by
     # construction — see the module docstring in RayTraceKernel.jl) plus any
     # extra `obstruction_groups` geometry not already part of it.
-    scene = build_scene_bvh(coords, elems, mesh.group_tri_soup, obstruction_groups)
+    scene = build_scene_bvh(coords, elems, mesh.group_tri_soup,
+                            obstruction_groups; periodic = periodic)
+    # periodic faces are not ray sources; their rows stay zero
+    pgroups = Set(g for pr in periodic for g in (pr.a, pr.b))
+    source  = [e.group ∉ pgroups for e in elems]
 
     # True (quadrature) element areas, used both as the final `A_elem` and to
     # convert each row's hit-count fractions into "raw" double-integral
@@ -560,6 +657,7 @@ function _compute_cpu_raytrace(mesh              ::MeshData,
     row_rngs  = [Random.seed!(copy(rng), rand(rng, UInt64)) for _ in 1:N]
 
     Threads.@threads for i in 1:N
+        source[i] || continue
         hits, nesc, _ = raytrace_element(coords, elems[i], i, scene, n_rays, N, row_rngs[i])
         F_raw[i, :] .= hits ./ n_rays
         n_escaped[i] = nesc / n_rays
@@ -582,19 +680,21 @@ function _compute_cpu_raytrace(mesh              ::MeshData,
         F_raw[i,j] = r / A_elem[i]
         F_raw[j,i] = r / A_elem[j]
     end
-    @inbounds for i in 1:N
-        F_raw[i,i] = 0.0   # raytrace never estimates a self view factor
-    end
+    # The diagonal is left as traced: 0 without periodic groups (a ray's
+    # first segment never tests its own element), and the periodic-image
+    # estimate F_{i->i} with them.
     F_elem = F_raw
 
     group_tags, group_names, F_group, A_group = _aggregate(mesh, F_elem, A_elem)
 
     if verbose
         println("Done.")
+        ns = count(source)
         println("  Mean escaped-ray fraction (open enclosure; excludes rays absorbed by a ",
-                 "back face or blocker) : ", sum(n_escaped) / N)
+                 "back face or blocker) : ", sum(n_escaped) / ns)
         println("  Row-sum check (element level) — max |Σⱼ Fᵢⱼ - 1| : ",
-                maximum(abs.(vec(sum(F_elem, dims=2)) .- 1.0)))
+                maximum(abs.(vec(sum(F_elem, dims=2))[source] .- 1.0)),
+                ns < N ? "  ($(N - ns) periodic rows excluded)" : "")
         println("  Row-sum check (group level)   — max |Σⱼ Fᵢⱼ - 1| : ",
                 maximum(abs.(vec(sum(F_group, dims=2)) .- 1.0)))
     end

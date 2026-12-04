@@ -90,3 +90,13 @@ include("assembly_paths_test.jl")
 # ---------------------------------------------------------------------------
 
 include("gpu_duffy_test.jl")
+
+# ---------------------------------------------------------------------------
+# periodic_test.jl and streaming_test.jl use fixtures.jl's capture_stdout,
+# and streaming_test.jl uses periodic_test.jl's _duct_mesh.
+
+include("periodic_test.jl")
+
+# ---------------------------------------------------------------------------
+
+include("streaming_test.jl")

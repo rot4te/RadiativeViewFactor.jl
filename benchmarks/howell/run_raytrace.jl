@@ -1,7 +1,7 @@
 # benchmarks/howell/run_raytrace.jl
 # Driver: runs the Howell catalog suite (benchmarks/howell/cases.jl, shared
 # with run.jl) through *only* the ray-shooting Monte Carlo kernel
-# (`compute_view_factors(...; raytrace=true)`), and appends the results to
+# (`compute_view_factors(...; method=:raytrace)`), and appends the results to
 # the existing results.csv (kernel="raytrace" rows, alongside run.jl's
 # "quad"/"mc" rows) and to RESULTS.md.
 #
@@ -98,7 +98,7 @@ function run_case_raytrace(c::Case; nquad=6, reverse_normals=false, reverse_grou
   rt_seed_counter[] += 1
   t_rt = @elapsed vf_rt =
     compute_view_factors(mesh; nquad=nquad, obstruction_groups=obs, radiating_groups=radiating,
-                         verbose=false, raytrace=true, n_rays=N_RAYS,
+                         verbose=false, method=:raytrace, n_rays=N_RAYS,
                          rng=Xoshiro(rt_seed_counter[]), kwargs...)
 
   computed = c.extract(vf_rt)

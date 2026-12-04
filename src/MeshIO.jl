@@ -721,7 +721,7 @@ despite it — their point-pair cosine test doesn't care which of a pair's
 two normals is inward as long as the sign works out over the full double
 integral — while `check_reciprocity`/row-sum closure quietly does not
 (`Σⱼ Fᵢⱼ` stays far from 1, since the inner body's genuine zero self-view
-is being computed as if it weren't zero); and (2) `raytrace=true` fails
+is being computed as if it weren't zero); and (2) `method=:raytrace` fails
 outright rather than subtly, because a ray sampled from a cosine-weighted
 hemisphere around an inward-pointing normal is aimed into the body's own
 volume, and — starting exactly on that body's own surface — is
@@ -977,7 +977,7 @@ Only the `'m'` form is read. The analytic curved-side forms (`'C'` circle,
 ignored — `gmsh2nek` writes `'m'` for every curved edge it exports.
 
 !!! note "Ray shooting sees a coarser surface"
-    The `raytrace=true` kernel tests hits against a triangulation of each
+    The `method=:raytrace` kernel tests hits against a triangulation of each
     element. Curved faces are subdivided (see `RayTraceKernel`), but the
     scene is still piecewise flat, so ray-shot view factors on a curved mesh
     carry a small extra discretisation error that the quadrature, Monte
@@ -1309,6 +1309,7 @@ radiating groups and renumbered to the new element indices.
 ```julia
 mesh = load_mesh("assembly.msh")
 r = compute_view_factors(mesh;
+                         method=:quadrature,
                          radiating_groups   = [tag_wall, tag_pin11],
                          obstruction_groups = collect(keys(mesh.group_tags)))
 ```
