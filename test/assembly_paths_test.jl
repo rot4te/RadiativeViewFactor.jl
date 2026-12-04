@@ -318,10 +318,13 @@ end
     @test_throws ErrorException compute_view_factors(mesh; method=:raytrace,
                                                      self_vf=true)
 
-    # curve mesh: the default falls back to quadrature
+    # curve mesh: the default falls back to quadrature. h=2 meshes each side
+    # as one Line2 with no interior node, so the orientation pass cannot
+    # find its curve entity and warns.
     f = tempname() * ".msh"
-    write_square_msh(f; order=1, surface_group=true)
-    m1 = load_mesh(f; surface_dim=1, verbose=false)
+    write_square_msh(f; order=1, surface_group=true, h=2.0)
+    m1 = @test_logs (:warn, r"Cannot find curve entity") match_mode=:any load_mesh(
+        f; surface_dim=1, verbose=false)
     rm(f)
     @test F(compute_view_factors(m1)) ==
           F(compute_view_factors(m1; method=:quadrature))

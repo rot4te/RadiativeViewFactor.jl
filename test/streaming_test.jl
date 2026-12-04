@@ -77,10 +77,12 @@ end
 
     @testset "pilot with periodic caps" begin
         mesh = _duct_mesh(L = 0.5, n = 4)
-        est = estimate_streaming_cost(mesh; n_rays = 200,
-                                      n_sample_rows = 10,
-                                      rng = Xoshiro(1), verbose = false,
-                                      periodic_pairs = [("z0", "zL")])
+        est, out = capture_stdout() do
+            estimate_streaming_cost(mesh; n_rays = 200, n_sample_rows = 10,
+                                    rng = Xoshiro(1), verbose = true,
+                                    periodic_pairs = [("z0", "zL")])
+        end
+        @test occursin("Pilot (10 of 64 source rows, 32 periodic)", out)
         @test est.N == 96
         @test est.n_sources == 64          # caps are not ray sources
         @test est.escaped_fraction == 0
@@ -110,6 +112,13 @@ end
 
     @testset "sparse closure matches enforce_closure (T6)" begin
         SM = RadiativeViewFactor.Streaming
+        # stage B: row 1 hits itself 3 times (a periodic self-image) and
+        # element 2 4 times; row 2 hits element 1 5 times; 10 rays, A=[2,3]
+        rp, cl, vl = SM._upper_from_hits([Int32[1, 2], Int32[1]],
+                                         [UInt32[3, 4], UInt32[5]],
+                                         [2.0, 3.0], 10)
+        @test rp == [1, 3, 3] && cl == [1, 2]
+        @test vl ≈ [0.3 * 2.0, 0.5 * (0.4 * 2.0 + 0.5 * 3.0)]
         rng = Xoshiro(3)
         N = 12
         S = zeros(N, N)

@@ -91,6 +91,15 @@ end
             err(() -> P._resolve_periodic_pairs(mb, [("z0", "zL")])))
         @test !any(c -> "zL" in (c.name_a, c.name_b),
                    find_periodic_candidates(mb))
+        dup = MeshData(mesh.coords, mesh.surface_elems,
+                       merge(mesh.group_tags, Dict(2 => "x0")),
+                       mesh.group_elems, mesh.group_tri_soup, 2)
+        @test occursin("not unique",
+            err(() -> P._resolve_periodic_pairs(dup, [("x0", "zL")])))
+        # a's second face finds only an already-used partner in its cell
+        p = SVector(0.0, 0.0, 0.0); t = SVector(0.0, 0.0, 1.0)
+        @test P._match_faces([p, p], [p + t, p + t + SVector(5.0, 0, 0)],
+                             t, 1e-6) == 2
     end
 
     @testset "periodic duct matches the infinite duct (T10)" begin
@@ -150,6 +159,38 @@ end
                        atol = 3e-3)
         @test isapprox(f(row(x0, 0), row(x1, 1)), f(row(x0, 0), row(x1, 3));
                        atol = 3e-3)
+    end
+
+    @testset "caps as blocker-only geometry, verbose report, hop limit" begin
+        RTK  = RadiativeViewFactor.RayTraceKernel
+        mesh = _duct_mesh(L = 0.5, n = 4)
+        pp   = [("z0", "zL")]
+        full = compute_view_factors(mesh; n_rays = 2000, rng = Xoshiro(3),
+                                    periodic_pairs = pp)
+        # caps restricted out of the radiating set: the scene takes them
+        # from group_tri_soup. Walls are elements 1:64 in both, and get the
+        # same per-row RNG seeds, so their rows must not change.
+        sub, out = capture_stdout() do
+            compute_view_factors(mesh; n_rays = 2000, rng = Xoshiro(3),
+                                 periodic_pairs = pp,
+                                 radiating_groups = [1, 2, 3, 4],
+                                 verbose = true)
+        end
+        @test occursin("Periodic pair: z0 -> zL", out)
+        @test sub.F_elem == full.F_elem[1:64, 1:64]
+
+        prs   = RadiativeViewFactor.Periodic._resolve_periodic_pairs(mesh, pp)
+        walls = mesh.surface_elems[1:64]
+        @test_throws ErrorException RTK.build_scene_bvh(mesh.coords, walls,
+            Dict{Int,Array{Float64,3}}(), Int[]; periodic = prs)
+        # with no periodic moves allowed, every ray reaching a cap escapes
+        sc0 = RTK.build_scene_bvh(mesh.coords, mesh.surface_elems,
+                                  mesh.group_tri_soup, Int[];
+                                  periodic = prs, max_hops = 0)
+        hits, ne, na = RTK.raytrace_element(mesh.coords, walls[1], 1, sc0,
+                                            2000, 96, Xoshiro(4))
+        @test ne > 0 && na == 0
+        @test sum(hits) + ne == 2000
     end
 
     @testset "argument validation" begin
