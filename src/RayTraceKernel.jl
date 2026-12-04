@@ -104,7 +104,8 @@ import ..MeshIO:   SurfaceElement, _is_quad
 import ..MCKernel: _sample_element
 import ..Geometry: quad8_physical_point
 
-export SceneBVH, build_scene_bvh, raytrace_element
+export SceneBVH, build_scene_bvh, raytrace_element,
+       raytrace_element_sparse!
 
 # ---------------------------------------------------------------------------
 # Scene construction
@@ -251,6 +252,44 @@ end
 # Per-element ray shooting
 # ---------------------------------------------------------------------------
 
+"""Shoot `n_rays` rays from `elem` (scene index `elem_idx`) and call
+`on_hit(j)` once per ray whose first hit is radiating element j's front
+face. Returns `(n_escaped, n_absorbed)`; see `raytrace_element` for their
+meaning. `raytrace_element` and `raytrace_element_sparse` both go through
+this one loop, so for the same RNG state they draw the same random numbers
+in the same order (`_sample_element`, then one `cosine_dir` per ray) and
+see the same hits; only the tally differs."""
+@inline function _shoot_rays(on_hit ::H,
+                             coords ::Matrix{Float64},
+                             elem   ::SurfaceElement,
+                             elem_idx::Int,
+                             scene  ::SceneBVH,
+                             n_rays ::Int,
+                             rng    ::AbstractRNG)::Tuple{Int,Int} where H
+    xs, ns, _, _ = _sample_element(coords, elem, n_rays, rng)
+    n_escaped  = 0
+    n_absorbed = 0
+    elem_of = scene.elem_of
+    soup    = scene.bvh.tri_soup
+    @inbounds for k in 1:n_rays
+        x = xs[k]; n = ns[k]
+        d = cosine_dir(n, rng)
+        tidx, _ = nearest_hit_bvh(scene.bvh, x, d;
+                                  skip = t -> elem_of[t] == elem_idx)
+        if tidx == 0
+            n_escaped += 1
+            continue
+        end
+        j = elem_of[tidx]
+        if j == 0 || dot(_tri_normal(soup, tidx), -d) <= 0.0
+            n_absorbed += 1
+        else
+            on_hit(j)
+        end
+    end
+    return n_escaped, n_absorbed
+end
+
 """
     raytrace_element(coords, elem, elem_idx, scene, n_rays, N, rng)
         -> (hits::Vector{Int}, n_escaped::Int, n_absorbed::Int)
@@ -274,28 +313,65 @@ function raytrace_element(coords ::Matrix{Float64},
                            n_rays ::Int,
                            N      ::Int,
                            rng    ::AbstractRNG)::Tuple{Vector{Int},Int,Int}
-    xs, ns, _, _ = _sample_element(coords, elem, n_rays, rng)
     hits = zeros(Int, N)
-    n_escaped  = 0
-    n_absorbed = 0
-    elem_of = scene.elem_of
-    soup    = scene.bvh.tri_soup
-    @inbounds for k in 1:n_rays
-        x = xs[k]; n = ns[k]
-        d = cosine_dir(n, rng)
-        tidx, _ = nearest_hit_bvh(scene.bvh, x, d; skip = t -> elem_of[t] == elem_idx)
-        if tidx == 0
-            n_escaped += 1
-            continue
-        end
-        j = elem_of[tidx]
-        if j == 0 || dot(_tri_normal(soup, tidx), -d) <= 0.0
-            n_absorbed += 1
-        else
-            hits[j] += 1
-        end
+    n_escaped, n_absorbed = _shoot_rays(coords, elem, elem_idx, scene,
+                                        n_rays, rng) do j
+        @inbounds hits[j] += 1
     end
     return hits, n_escaped, n_absorbed
+end
+
+"""
+    raytrace_element_sparse!(cols, cnts, buf, coords, elem, elem_idx,
+                             scene, n_rays, rng)
+        -> (nnz::Int, n_escaped::Int, n_absorbed::Int)
+
+Sparse form of `raytrace_element`: same rays, same random numbers, same
+hits, but tallied in O(`n_rays`) memory instead of a length-N vector.
+
+On return `cols[1:nnz]` holds the distinct elements hit, in ascending
+order, and `cnts[1:nnz]` how many rays hit each, so
+`cnts[k] == raytrace_element(...)[1][cols[k]]` and every other entry of
+that dense vector is 0. `n_escaped` and `n_absorbed` are as in
+`raytrace_element`.
+
+`buf` is scratch space. `cols`, `cnts` and `buf` are resized as needed
+(to at most `n_rays`), so a caller tracing many rows can pass the same
+three vectors every time and allocate them once per thread.
+"""
+function raytrace_element_sparse!(cols   ::Vector{Int32},
+                                  cnts   ::Vector{UInt32},
+                                  buf    ::Vector{Int32},
+                                  coords ::Matrix{Float64},
+                                  elem   ::SurfaceElement,
+                                  elem_idx::Int,
+                                  scene  ::SceneBVH,
+                                  n_rays ::Int,
+                                  rng    ::AbstractRNG)::Tuple{Int,Int,Int}
+    empty!(buf)
+    sizehint!(buf, n_rays)
+    n_escaped, n_absorbed = _shoot_rays(coords, elem, elem_idx, scene,
+                                        n_rays, rng) do j
+        push!(buf, Int32(j))
+    end
+    sort!(buf)
+
+    # run-length encode the sorted hit list into (column, count) pairs
+    resize!(cols, length(buf))
+    resize!(cnts, length(buf))
+    nnz = 0
+    @inbounds for j in buf
+        if nnz > 0 && cols[nnz] == j
+            cnts[nnz] += one(UInt32)
+        else
+            nnz += 1
+            cols[nnz] = j
+            cnts[nnz] = one(UInt32)
+        end
+    end
+    resize!(cols, nnz)
+    resize!(cnts, nnz)
+    return nnz, n_escaped, n_absorbed
 end
 
 end # module RayTraceKernel

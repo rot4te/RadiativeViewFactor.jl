@@ -141,6 +141,55 @@
         @test_throws ErrorException compute_view_factors(mesh; raytrace=true, self_vf=true, verbose=false)
     end
 
+    @testset "sparse tally matches dense raytrace_element (T2)" begin
+        # Same RNG state into both kernels must give the same hits: the
+        # streaming Nek writer relies on this to reproduce the dense path.
+        # Fixtures: the open three-plate mesh (escapes and back-face
+        # absorptions both occur) and the curved Quad8 tall_cavity.re2.
+        RTK = RadiativeViewFactor.RayTraceKernel
+        c3 = [0.0 1 1 0  1 0 0 1  0.0 1 1 0;
+              0.0 0 1 1  0 0 1 1  0.0 0 1 1;
+              0.0 0 0 0  1 1 1 1  0.5 0.5 0.5 0.5]
+        e3 = [SurfaceElement([1,2,3,4], 1, :quad4),
+              SurfaceElement([5,6,7,8], 2, :quad4),
+              SurfaceElement([9,10,11,12], 3, :quad4)]  # front faces top
+        meshes = Any[(c3, e3, Dict{Int,Array{Float64,3}}())]
+        path = joinpath(@__DIR__, "tall_cavity.re2")
+        if isfile(path)
+            m = load_re2(path; verbose=false)
+            push!(meshes, (m.coords, m.surface_elems, m.group_tri_soup))
+        end
+        cols = Int32[]; cnts = UInt32[]; buf = Int32[]
+        n_esc_seen = 0; n_abs_seen = 0
+        for (coords, elems, soups) in meshes
+            N     = length(elems)
+            scene = RTK.build_scene_bvh(coords, elems, soups, Int[])
+            rows  = N <= 8 ? (1:N) : round.(Int, range(1, N; length=8))
+            for i in rows, n_rays in (1, 7, 500)
+                seed = UInt64(1000i + n_rays)
+                hits, ne, na = RTK.raytrace_element(
+                    coords, elems[i], i, scene, n_rays, N, Xoshiro(seed))
+                nnz, ne_s, na_s = RTK.raytrace_element_sparse!(
+                    cols, cnts, buf, coords, elems[i], i, scene,
+                    n_rays, Xoshiro(seed))
+                @test (ne_s, na_s) == (ne, na)
+                @test nnz == length(cols) == length(cnts)
+                @test cols == findall(!iszero, hits)
+                @test cnts == hits[cols]
+                @test issorted(cols)
+                n_esc_seen += ne; n_abs_seen += na
+            end
+        end
+        # the fixtures must actually exercise both non-hit branches
+        @test n_esc_seen > 0
+        @test n_abs_seen > 0
+        @test (@inferred RTK.raytrace_element_sparse!(
+            cols, cnts, buf, c3, e3[1], 1,
+            RTK.build_scene_bvh(c3, e3, Dict{Int,Array{Float64,3}}(),
+                                Int[]),
+            8, Xoshiro(1))) isa Tuple{Int,Int,Int}
+    end
+
     @testset "type stability" begin
         RTK = RadiativeViewFactor.RayTraceKernel
         coords = [0.0 1.0 1.0 0.0 0.5 1.0 0.5 0.0;
