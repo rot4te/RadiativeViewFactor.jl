@@ -15,6 +15,7 @@ import ..MCKernel:         element_pair_view_factor_mc, sample_element_mc,
 import ..DuffyKernel:      element_pair_view_factor_duffy, singularity_type,
                            patch_adjacent_pairs_duffy!, near_pairs
 import ..RayTraceKernel:   SceneBVH, build_scene_bvh, raytrace_element
+import ..Periodic:       PeriodicPair, _resolve_periodic_pairs
 import ..ElementBounds:    ElementBound, build_element_bounds, pair_can_see
 import ..Results:          ViewFactorResult, _aggregate, aggregate_by_group,
                            check_reciprocity, check_closure
@@ -33,7 +34,8 @@ export compute_view_factors,
                          self_vf=false, monte_carlo=false, n_samples=5000,
                          rng=Random.default_rng(), use_duffy=false,
                          factor=3.0, facing_cull=true,
-                         raytrace=false, n_rays=10000, verbose=true)
+                         raytrace=false, n_rays=10000,
+                         periodic_pairs=[], verbose=true)
                          -> ViewFactorResult
 
 Assemble the full view factor matrix at element and physical-group level.
@@ -204,6 +206,19 @@ Assemble the full view factor matrix at element and physical-group level.
                           2nd-order elements are curved sharply enough that the
                           sampled bounds might not contain them (see
                           `ElementBounds`).
+- `periodic_pairs`      : translational periodic boundaries, as a vector of
+                          pairs of group names or tags, e.g.
+                          `[("MSH#3", "MSH#4")]` (default none). Only with
+                          `raytrace=true` on the CPU. Each pair must be two
+                          parallel planar groups that match face for face
+                          under one translation, which is computed and
+                          checked here (see
+                          [`find_periodic_candidates`](@ref RadiativeViewFactor.Periodic.find_periodic_candidates)).
+                          A ray reaching one group re-enters through the
+                          other with the same direction. Periodic faces stay
+                          in the result, so its rows match the mesh, but their
+                          rows and columns of `F_elem` are zero: they neither
+                          emit nor absorb. Every unlisted group is diffuse.
 - `verbose`             : print progress and row-sum diagnostics
 
 # Returns
@@ -242,9 +257,27 @@ function compute_view_factors(mesh               ::MeshData;
                                facing_cull       ::Bool         = true,
                                raytrace          ::Bool         = false,
                                n_rays            ::Int          = 10000,
+                               periodic_pairs    ::AbstractVector = Tuple[],
                                verbose           ::Bool         = true)::ViewFactorResult
 
     backend isa Type && (backend = backend())
+
+    periodic = PeriodicPair[]
+    if !isempty(periodic_pairs)
+        raytrace ||
+            error("periodic_pairs is only supported with raytrace=true.")
+        (backend isa CPU) ||
+            error("periodic_pairs is not supported on the GPU backend yet.")
+        # resolved on the full mesh: radiating_groups may drop the
+        # periodic groups' elements, but their tags and soups survive
+        periodic = _resolve_periodic_pairs(mesh, periodic_pairs)
+        if verbose
+            for pr in periodic
+                println("  Periodic pair: ", mesh.group_tags[pr.a], " -> ",
+                        mesh.group_tags[pr.b], ", t = ", Vector(pr.t))
+            end
+        end
+    end
 
     if raytrace
         monte_carlo &&
@@ -292,7 +325,7 @@ function compute_view_factors(mesh               ::MeshData;
 
     raytrace &&
         return _compute_cpu_raytrace(mesh, nquad, obstruction_groups, n_rays,
-                                     rng, verbose)
+                                     rng, verbose, periodic)
 
     return _compute_cpu(mesh, nquad, obstruction_groups, self_vf, verbose,
                          mesh.mesh_dim, monte_carlo, n_samples, rng, use_duffy,
@@ -519,7 +552,9 @@ function _compute_cpu_raytrace(mesh              ::MeshData,
                                 obstruction_groups::Vector{Int},
                                 n_rays            ::Int,
                                 rng               ::AbstractRNG,
-                                verbose           ::Bool)::ViewFactorResult
+                                verbose           ::Bool,
+                                periodic          ::Vector{PeriodicPair} =
+                                    PeriodicPair[])::ViewFactorResult
 
     elems  = mesh.surface_elems
     coords = mesh.coords
@@ -538,7 +573,11 @@ function _compute_cpu_raytrace(mesh              ::MeshData,
     # One BVH over the whole radiating mesh (self-obstructing by
     # construction — see the module docstring in RayTraceKernel.jl) plus any
     # extra `obstruction_groups` geometry not already part of it.
-    scene = build_scene_bvh(coords, elems, mesh.group_tri_soup, obstruction_groups)
+    scene = build_scene_bvh(coords, elems, mesh.group_tri_soup,
+                            obstruction_groups; periodic = periodic)
+    # periodic faces are not ray sources; their rows stay zero
+    pgroups = Set(g for pr in periodic for g in (pr.a, pr.b))
+    source  = [e.group ∉ pgroups for e in elems]
 
     # True (quadrature) element areas, used both as the final `A_elem` and to
     # convert each row's hit-count fractions into "raw" double-integral
@@ -560,6 +599,7 @@ function _compute_cpu_raytrace(mesh              ::MeshData,
     row_rngs  = [Random.seed!(copy(rng), rand(rng, UInt64)) for _ in 1:N]
 
     Threads.@threads for i in 1:N
+        source[i] || continue
         hits, nesc, _ = raytrace_element(coords, elems[i], i, scene, n_rays, N, row_rngs[i])
         F_raw[i, :] .= hits ./ n_rays
         n_escaped[i] = nesc / n_rays
@@ -582,19 +622,21 @@ function _compute_cpu_raytrace(mesh              ::MeshData,
         F_raw[i,j] = r / A_elem[i]
         F_raw[j,i] = r / A_elem[j]
     end
-    @inbounds for i in 1:N
-        F_raw[i,i] = 0.0   # raytrace never estimates a self view factor
-    end
+    # The diagonal is left as traced: 0 without periodic groups (a ray's
+    # first segment never tests its own element), and the periodic-image
+    # estimate F_{i->i} with them.
     F_elem = F_raw
 
     group_tags, group_names, F_group, A_group = _aggregate(mesh, F_elem, A_elem)
 
     if verbose
         println("Done.")
+        ns = count(source)
         println("  Mean escaped-ray fraction (open enclosure; excludes rays absorbed by a ",
-                 "back face or blocker) : ", sum(n_escaped) / N)
+                 "back face or blocker) : ", sum(n_escaped) / ns)
         println("  Row-sum check (element level) — max |Σⱼ Fᵢⱼ - 1| : ",
-                maximum(abs.(vec(sum(F_elem, dims=2)) .- 1.0)))
+                maximum(abs.(vec(sum(F_elem, dims=2))[source] .- 1.0)),
+                ns < N ? "  ($(N - ns) periodic rows excluded)" : "")
         println("  Row-sum check (group level)   — max |Σⱼ Fᵢⱼ - 1| : ",
                 maximum(abs.(vec(sum(F_group, dims=2)) .- 1.0)))
     end

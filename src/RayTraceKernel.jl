@@ -103,6 +103,7 @@ import ..BVH:      BVHTree, build_bvh, nearest_hit_bvh
 import ..MeshIO:   SurfaceElement, _is_quad
 import ..MCKernel: _sample_element
 import ..Geometry: quad8_physical_point
+import ..Periodic: PeriodicPair
 
 export SceneBVH, build_scene_bvh, raytrace_element,
        raytrace_element_sparse!
@@ -118,12 +119,23 @@ A BVH over every triangle in the ray-tracing scene, alongside `elem_of`,
 which maps each triangle (by the same index `nearest_hit_bvh` returns) to
 the radiating element index (`1:N`, into `mesh.surface_elems`) it belongs
 to, or `0` for non-radiating blocker-only geometry (extra
-`obstruction_groups` bodies not already part of the radiating set).
+`obstruction_groups` bodies not already part of the radiating set), or
+`-k` for a face of the k-th periodic group.
+
+A ray whose first hit is a triangle tagged `-k` moves by `hop_shift[k]`
+and continues with the same direction, ignoring triangles tagged
+`hop_arrival[k]` (the partner group it now sits on) for that segment.
+After `max_hops` such moves the ray is counted as escaped.
 """
 struct SceneBVH
-    bvh     :: BVHTree
-    elem_of :: Vector{Int}
+    bvh         :: BVHTree
+    elem_of     :: Vector{Int}
+    hop_shift   :: Vector{SVector{3,Float64}}
+    hop_arrival :: Vector{Int}
+    max_hops    :: Int
 end
+SceneBVH(bvh::BVHTree, elem_of::Vector{Int}) =
+    SceneBVH(bvh, elem_of, SVector{3,Float64}[], Int[], 0)
 
 """Number of cells per parametric direction used to facet a curved (Quad8)
 element for the ray-tracing scene. Rays *leave* an element from its exact
@@ -182,7 +194,8 @@ function _triangulate_tagged(coords::Matrix{Float64}, elems::Vector{SurfaceEleme
 end
 
 """
-    build_scene_bvh(coords, elems, group_tri_soup, obstruction_groups) -> SceneBVH
+    build_scene_bvh(coords, elems, group_tri_soup, obstruction_groups;
+                    periodic=PeriodicPair[], max_hops=10_000) -> SceneBVH
 
 Build the ray-tracing scene: every element in `elems` (tagged `1:length(elems)`),
 plus any `obstruction_groups` triangle soup not already covered by `elems`
@@ -191,15 +204,50 @@ user listed purely as a blocker, not as part of the radiating set). Looking
 up group membership from `elems` themselves (not from `mesh.group_elems`)
 means this is correct even after `restrict_to_radiating` has pruned `elems`
 down to a subset of the original groups.
+
+`periodic` (from `Periodic._resolve_periodic_pairs`) marks groups as
+periodic. Their elements in `elems` are retagged `-k` (see
+[`SceneBVH`](@ref)); a periodic group with no element in `elems` is added
+from `group_tri_soup`. For pair p, group `a` is tag `-(2p-1)` with shift
+`+t`, and group `b` is tag `-2p` with shift `-t`. `max_hops` bounds the
+number of periodic moves per ray.
 """
 function build_scene_bvh(coords::Matrix{Float64}, elems::Vector{SurfaceElement},
                           group_tri_soup::Dict{Int,Array{Float64,3}},
-                          obstruction_groups::Vector{Int})::SceneBVH
+                          obstruction_groups::Vector{Int};
+                          periodic::Vector{PeriodicPair} = PeriodicPair[],
+                          max_hops::Int = 10_000)::SceneBVH
     soup, elem_of = _triangulate_tagged(coords, elems)
 
+    # periodic tags: pair p -> a is -(2p-1), b is -2p
+    ptag = Dict{Int,Int}()
+    hop_shift   = SVector{3,Float64}[]
+    hop_arrival = Int[]
+    for (p, pr) in enumerate(periodic)
+        ptag[pr.a] = -(2p - 1); ptag[pr.b] = -2p
+        push!(hop_shift, pr.t);  push!(hop_arrival, -2p)
+        push!(hop_shift, -pr.t); push!(hop_arrival, -(2p - 1))
+    end
+    if !isempty(ptag)
+        @inbounds for t in eachindex(elem_of)
+            g = elems[elem_of[t]].group
+            haskey(ptag, g) && (elem_of[t] = ptag[g])
+        end
+    end
+
     radiating_groups = Set(e.group for e in elems)
+    missing_periodic = [g for g in keys(ptag) if g ∉ radiating_groups]
+    for g in missing_periodic
+        haskey(group_tri_soup, g) ||
+            error("periodic group $g has no elements in the scene and no " *
+                  "entry in group_tri_soup.")
+        s = group_tri_soup[g]
+        soup    = cat(soup, s; dims=3)
+        elem_of = vcat(elem_of, fill(ptag[g], size(s, 3)))
+    end
     extra_groups = [g for g in obstruction_groups
-                    if g ∉ radiating_groups && haskey(group_tri_soup, g)]
+                    if g ∉ radiating_groups && !haskey(ptag, g) &&
+                       haskey(group_tri_soup, g)]
     if !isempty(extra_groups)
         extra_soups = [group_tri_soup[g] for g in extra_groups]
         n_extra = sum(size(s, 3) for s in extra_soups)
@@ -215,7 +263,8 @@ function build_scene_bvh(coords::Matrix{Float64}, elems::Vector{SurfaceElement},
         elem_of = vcat(elem_of, zeros(Int, n_extra))
     end
 
-    return SceneBVH(build_bvh(soup), elem_of)
+    return SceneBVH(build_bvh(soup), elem_of, hop_shift, hop_arrival,
+                    max_hops)
 end
 
 # ---------------------------------------------------------------------------
@@ -258,7 +307,13 @@ face. Returns `(n_escaped, n_absorbed)`; see `raytrace_element` for their
 meaning. `raytrace_element` and `raytrace_element_sparse` both go through
 this one loop, so for the same RNG state they draw the same random numbers
 in the same order (`_sample_element`, then one `cosine_dir` per ray) and
-see the same hits; only the tally differs."""
+see the same hits; only the tally differs.
+
+A ray that reaches a periodic face (negative tag, see [`SceneBVH`](@ref))
+is moved to the partner face and traced on. Only its first segment skips
+`elem_idx`; after a move it may land on its own source element (a
+periodic image), which is passed to `on_hit` like any other hit. Rays
+still moving after `scene.max_hops` moves count as escaped."""
 @inline function _shoot_rays(on_hit ::H,
                              coords ::Matrix{Float64},
                              elem   ::SurfaceElement,
@@ -274,17 +329,34 @@ see the same hits; only the tally differs."""
     @inbounds for k in 1:n_rays
         x = xs[k]; n = ns[k]
         d = cosine_dir(n, rng)
-        tidx, _ = nearest_hit_bvh(scene.bvh, x, d;
-                                  skip = t -> elem_of[t] == elem_idx)
-        if tidx == 0
-            n_escaped += 1
-            continue
-        end
-        j = elem_of[tidx]
-        if j == 0 || dot(_tri_normal(soup, tidx), -d) <= 0.0
-            n_absorbed += 1
-        else
-            on_hit(j)
+        skip_tag = elem_idx
+        hops     = 0
+        while true
+            tidx, th = let st = skip_tag
+                nearest_hit_bvh(scene.bvh, x, d;
+                                skip = t -> elem_of[t] == st)
+            end
+            if tidx == 0
+                n_escaped += 1
+                break
+            end
+            j = elem_of[tidx]
+            if j < 0                       # periodic face: move and go on
+                hops += 1
+                if hops > scene.max_hops
+                    n_escaped += 1
+                    break
+                end
+                x = x + th * d + scene.hop_shift[-j]
+                skip_tag = scene.hop_arrival[-j]
+                continue
+            end
+            if j == 0 || dot(_tri_normal(soup, tidx), -d) <= 0.0
+                n_absorbed += 1
+            else
+                on_hit(j)
+            end
+            break
         end
     end
     return n_escaped, n_absorbed
@@ -303,8 +375,10 @@ radiating element's back face, or any hit on non-radiating blocker-only
 geometry (`scene.elem_of == 0`, front or back: it carries no radiating
 identity, so no orientation check applies) — see the module docstring.
 
-`hits[elem_idx]` stays 0: rays are not tested against their own origin
-element (`self_vf` is not supported by this kernel — see `Assembly.jl`).
+`hits[elem_idx]` is 0 unless the scene has periodic groups: a ray's first
+segment is not tested against its own origin element (`self_vf` is not
+supported by this kernel — see `Assembly.jl`), but after a periodic move
+it can land on its source element's periodic image.
 """
 function raytrace_element(coords ::Matrix{Float64},
                            elem   ::SurfaceElement,
