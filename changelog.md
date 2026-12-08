@@ -1,3 +1,7 @@
+# 0.2.0 - 2026-12-08
+
+Re-committing for the Registrator.
+
 # 0.2.0 — 2026-12-04
 
 ## Breaking: ray shooting is the default method; `method` keyword
